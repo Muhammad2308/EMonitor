@@ -6,6 +6,25 @@ import { usersAPI, rolesAPI, observerAssignmentsAPI, type AdminUser } from './ap
 import api from '../../api';
 import { useAuthStore } from '../../store/useAuthStore';
 import { geographyAPI, type GeoLga, type GeoPollingUnit } from '../PollingUnits/api';
+import { MapPinPlus, Building2, UserX, UserCheck, CheckCircle2, Loader2, Trash2 } from 'lucide-react';
+
+const ActionTooltip: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => {
+  return (
+    <div className="group relative inline-flex items-center justify-center">
+      {children}
+      <div
+        role="tooltip"
+        className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 z-50 flex flex-col items-center opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 transition-all duration-150 ease-out"
+      >
+        <span className="whitespace-nowrap rounded-lg border border-slate-700/90 bg-slate-900/95 px-2.5 py-1 text-xs font-semibold text-slate-100 shadow-2xl backdrop-blur-md">
+          {label}
+        </span>
+        <span className="h-0 w-0 border-x-4 border-x-transparent border-t-4 border-t-slate-900/95" />
+      </div>
+    </div>
+  );
+};
+
 
 const statusVariant: Record<string, 'success' | 'default' | 'danger'> = {
   active: 'success',
@@ -142,28 +161,83 @@ export const UsersPage: React.FC = () => {
                     <Badge variant={statusVariant[u.status] ?? 'default'}>{u.status}</Badge>
                   </td>
                   <td style={{ padding: '20px 24px' }}>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
                       {currentRole === 'state_master_admin' && u.role === 'state_admin' && (
-                        <Button size="sm" variant="secondary" onClick={() => setAssignmentTarget({ user: u, mode: 'lga' })}>
-                          Assign LGA
-                        </Button>
+                        <ActionTooltip label="Assign LGA">
+                          <button
+                            type="button"
+                            title="Assign LGA"
+                            aria-label={`Assign LGA to ${u.name}`}
+                            onClick={() => setAssignmentTarget({ user: u, mode: 'lga' })}
+                            className="h-9 w-9 rounded-full flex items-center justify-center border border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-indigo-600 hover:border-indigo-500 hover:text-white transition-all duration-200 hover:scale-110 active:scale-95 shadow-md focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                          >
+                            <Building2 size={16} strokeWidth={2.2} />
+                          </button>
+                        </ActionTooltip>
                       )}
                       {(currentRole === 'state_master_admin' || currentRole === 'state_admin') && u.role === 'observer' && (
                         (u.assignments_count ?? 0) === 0 ? (
-                          <Button size="sm" variant="secondary" onClick={() => setAssignmentTarget({ user: u, mode: 'polling-unit' })}>
-                            Assign polling unit
-                          </Button>
-                        ) : <span className="rounded-lg bg-emerald-950/50 px-3 py-2 text-xs font-semibold text-emerald-300">Polling unit assigned</span>
+                          <ActionTooltip label="Assign polling unit">
+                            <button
+                              type="button"
+                              title="Assign polling unit"
+                              aria-label={`Assign polling unit to ${u.name}`}
+                              onClick={() => setAssignmentTarget({ user: u, mode: 'polling-unit' })}
+                              className="h-9 w-9 rounded-full flex items-center justify-center border border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-blue-600 hover:border-blue-500 hover:text-white transition-all duration-200 hover:scale-110 active:scale-95 shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+                            >
+                              <MapPinPlus size={16} strokeWidth={2.2} />
+                            </button>
+                          </ActionTooltip>
+                        ) : (
+                          <ActionTooltip label="Polling unit assigned (click to reassign)">
+                            <button
+                              type="button"
+                              title="Polling unit assigned (click to reassign)"
+                              aria-label={`Polling unit assigned to ${u.name}`}
+                              onClick={() => setAssignmentTarget({ user: u, mode: 'polling-unit' })}
+                              className="h-9 w-9 rounded-full flex items-center justify-center border border-emerald-500/40 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-600 hover:border-emerald-500 hover:text-white transition-all duration-200 hover:scale-110 active:scale-95 shadow-md focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
+                            >
+                              <CheckCircle2 size={16} strokeWidth={2.2} />
+                            </button>
+                          </ActionTooltip>
+                        )
                       )}
                       {currentRole === 'state_master_admin' && (
-                        <Button
-                          size="sm"
-                          variant={u.status === 'suspended' ? 'success' : 'danger'}
-                          isLoading={suspendMutation.isPending && suspendMutation.variables === u.id}
-                          onClick={() => suspendMutation.mutate(u.id)}
-                        >
-                          {u.status === 'suspended' ? 'Reactivate' : 'Suspend'}
-                        </Button>
+                        u.status === 'suspended' ? (
+                          <ActionTooltip label="Reactivate user">
+                            <button
+                              type="button"
+                              title="Reactivate user"
+                              aria-label={`Reactivate ${u.name}`}
+                              disabled={suspendMutation.isPending && suspendMutation.variables === u.id}
+                              onClick={() => suspendMutation.mutate(u.id)}
+                              className="h-9 w-9 rounded-full flex items-center justify-center border border-emerald-500/40 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-600 hover:border-emerald-500 hover:text-white transition-all duration-200 hover:scale-110 active:scale-95 shadow-md focus:outline-none focus:ring-2 focus:ring-emerald-500/50 disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                              {suspendMutation.isPending && suspendMutation.variables === u.id ? (
+                                <Loader2 size={16} className="animate-spin text-emerald-400" />
+                              ) : (
+                                <UserCheck size={16} strokeWidth={2.2} />
+                              )}
+                            </button>
+                          </ActionTooltip>
+                        ) : (
+                          <ActionTooltip label="Suspend user">
+                            <button
+                              type="button"
+                              title="Suspend user"
+                              aria-label={`Suspend ${u.name}`}
+                              disabled={suspendMutation.isPending && suspendMutation.variables === u.id}
+                              onClick={() => suspendMutation.mutate(u.id)}
+                              className="h-9 w-9 rounded-full flex items-center justify-center border border-rose-500/40 bg-rose-500/15 text-rose-400 hover:bg-rose-600 hover:border-rose-600 hover:text-white transition-all duration-200 hover:scale-110 active:scale-95 shadow-md focus:outline-none focus:ring-2 focus:ring-rose-500/50 disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                              {suspendMutation.isPending && suspendMutation.variables === u.id ? (
+                                <Loader2 size={16} className="animate-spin text-rose-400" />
+                              ) : (
+                                <UserX size={16} strokeWidth={2.2} />
+                              )}
+                            </button>
+                          </ActionTooltip>
+                        )
                       )}
                     </div>
                   </td>
@@ -422,7 +496,22 @@ const AssignmentModal: React.FC<{
                   {(assignedLgasQuery.data?.data ?? []).map((assignment) => (
                     <div key={assignment.id} className="flex items-center justify-between rounded-xl bg-slate-800/70 px-3 py-2">
                       <span className="text-sm text-white">{assignment.lga?.name ?? `LGA ${assignment.lga_id}`}</span>
-                      <Button size="sm" variant="danger" isLoading={removeLgaMutation.isPending && removeLgaMutation.variables === assignment.lga_id} onClick={() => removeLgaMutation.mutate(assignment.lga_id)}>Remove</Button>
+                      <ActionTooltip label="Remove LGA assignment">
+                        <button
+                          type="button"
+                          title="Remove LGA assignment"
+                          aria-label={`Remove ${assignment.lga?.name ?? assignment.lga_id} assignment`}
+                          disabled={removeLgaMutation.isPending && removeLgaMutation.variables === assignment.lga_id}
+                          onClick={() => removeLgaMutation.mutate(assignment.lga_id)}
+                          className="h-8 w-8 rounded-full flex items-center justify-center border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-600 hover:border-rose-600 hover:text-white transition-all duration-200 hover:scale-110 active:scale-95 shadow-sm focus:outline-none focus:ring-2 focus:ring-rose-500/50 disabled:opacity-50"
+                        >
+                          {removeLgaMutation.isPending && removeLgaMutation.variables === assignment.lga_id ? (
+                            <Loader2 size={14} className="animate-spin text-rose-400" />
+                          ) : (
+                            <Trash2 size={14} />
+                          )}
+                        </button>
+                      </ActionTooltip>
                     </div>
                   ))}
                   {!assignedLgasQuery.data?.data.length && <p className="text-sm text-slate-500">No LGAs assigned yet.</p>}
