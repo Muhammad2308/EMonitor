@@ -25,6 +25,7 @@ import { formatDateTime } from '../../utils/formatting';
 import { db, type QueuedAction } from '../../storage/db';
 import { syncManager } from '../../api/SyncManager';
 import { useSyncStore } from '../../store/useSyncStore';
+import { useMyAssignment } from '../Assignments/useMyAssignment';
 import {
   geographyAPI,
   pollingUnitSubmissionsAPI,
@@ -50,13 +51,18 @@ const statusVariant: Record<string, 'warning' | 'success' | 'danger'> = {
   rejected: 'danger',
 };
 
-const extractError = (err: any): string => {
-  const data = err?.response?.data;
+interface ApiErrorData {
+  errors?: Record<string, string[]>;
+  message?: string;
+}
+
+const extractError = (err: unknown): string => {
+  const data = axios.isAxiosError<ApiErrorData>(err) ? err.response?.data : undefined;
   if (data?.errors) {
-    const first = Object.values(data.errors)[0] as string[] | undefined;
+    const first = Object.values(data.errors)[0];
     if (first?.[0]) return first[0];
   }
-  return data?.message ?? 'Submission failed. Check your connection and try again.';
+  return data?.message ?? (err instanceof Error ? err.message : 'Submission failed. Check your connection and try again.');
 };
 
 // Map click listener component
@@ -82,6 +88,7 @@ export const RegisterPollingUnit: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
+  const { assignment, isLoading: assignmentLoading, isOfflineCopy } = useMyAssignment();
   const { position, startTracking } = useGeolocation();
 
   const [mode, setMode] = useState<Mode>('existing');
@@ -118,10 +125,14 @@ export const RegisterPollingUnit: React.FC = () => {
   }, [startTracking]);
 
   const photosRef = React.useRef<PendingPhoto[]>([]);
-  photosRef.current = photos;
+  useEffect(() => {
+    photosRef.current = photos;
+  }, [photos]);
   useEffect(() => {
     return () => photosRef.current.forEach((p) => URL.revokeObjectURL(p.previewUrl));
   }, []);
+
+  const activePuId = assignment?.polling_unit_id ?? selectedPuId;
 
   const clearPhotos = () => {
     photos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
@@ -177,18 +188,33 @@ export const RegisterPollingUnit: React.FC = () => {
   });
 
   const matches = useMemo<GeoPollingUnit[]>(() => {
-    const all = pollingUnits.data?.data ?? [];
+    const all = (pollingUnits.data?.data ?? []).filter((pu) =>
+      assignment ? pu.id === assignment.polling_unit_id : true
+    );
     const q = search.trim().toLowerCase();
     if (!q) return all.slice(0, 30);
     return all
       .filter((pu) => pu.name.toLowerCase().includes(q) || pu.pu_code.toLowerCase().includes(q))
       .slice(0, 30);
-  }, [pollingUnits.data, search]);
+  }, [assignment, pollingUnits.data, search]);
 
-  const selectedPu = useMemo(
-    () => (pollingUnits.data?.data ?? []).find((pu) => pu.id === selectedPuId) ?? null,
-    [pollingUnits.data, selectedPuId]
-  );
+  const selectedPu = useMemo<GeoPollingUnit | null>(() => {
+    const listed = (pollingUnits.data?.data ?? []).find((pu) => pu.id === activePuId);
+    if (listed) return listed;
+    if (!assignment || assignment.polling_unit_id !== activePuId) return null;
+    const pu = assignment.polling_unit;
+    return {
+      id: pu.id,
+      ward_id: pu.ward_id,
+      pu_code: pu.pu_code,
+      name: pu.name,
+      latitude: pu.latitude,
+      longitude: pu.longitude,
+      image_url: null,
+      is_registered: pu.latitude !== null && pu.longitude !== null,
+      registered_at: null,
+    };
+  }, [activePuId, assignment, pollingUnits.data]);
 
   // Set location from GPS
   const handleCaptureLiveGPS = () => {
@@ -221,7 +247,7 @@ export const RegisterPollingUnit: React.FC = () => {
   const handleMapLocationSelect = (lat: number, lng: number) => {
     setLatInput(lat.toFixed(6));
     setLngInput(lng.toFixed(6));
-    setAccuracyM(5);
+    setAccuracyM(1_000_000);
     setCapturedAt(new Date().toISOString());
     setCoordsSource('map');
     setFormError(null);
@@ -243,9 +269,10 @@ export const RegisterPollingUnit: React.FC = () => {
 
   const canSubmit =
     hasValidCoords && coordsSource !== 'unset' &&
-    (coordsSource !== 'gps' || accuracyM <= 100) &&
     photos.length > 0 &&
-    (mode === 'existing' ? selectedPuId !== null : wardId !== null && proposedName.trim().length > 0);
+    (mode === 'existing'
+      ? Boolean(assignment && activePuId === assignment.polling_unit_id)
+      : wardId !== null && proposedName.trim().length > 0);
 
   useEffect(() => {
     const onSynced = (event: Event) => {
@@ -316,7 +343,7 @@ export const RegisterPollingUnit: React.FC = () => {
 
     if (mode === 'existing') {
       payload.submission_type = 'coordinates';
-      payload.polling_unit_id = String(selectedPuId);
+      payload.polling_unit_id = String(activePuId);
     } else {
       payload.submission_type = 'new_polling_unit';
       payload.ward_id = String(wardId);
@@ -354,9 +381,9 @@ export const RegisterPollingUnit: React.FC = () => {
             </button>
             <div>
               <h1 className="text-lg font-bold tracking-tight text-white flex items-center gap-2">
-                Register Polling Unit
+                Verify Polling Unit Location
               </h1>
-              <p className="text-xs text-slate-400">Capture GPS location & photo evidence for admin approval</p>
+              <p className="text-xs text-slate-400">Submit your on-site GPS fix and photo evidence for state-admin approval</p>
             </div>
           </div>
 
@@ -377,6 +404,11 @@ export const RegisterPollingUnit: React.FC = () => {
       </div>
 
       <div className="max-w-2xl mx-auto px-4 pt-6 flex flex-col gap-6">
+        {!assignmentLoading && !assignment && mode === 'existing' && (
+          <Alert variant="error" title="No active polling-unit assignment">
+            Ask your state administrator to assign you to a polling unit before submitting its coordinates. You can still submit a new/missing polling-unit proposal.
+          </Alert>
+        )}
         {queuedMessage && <Alert variant="success" title="Submission saved offline">{queuedMessage}</Alert>}
         {lastSubmitted && (
           <Alert variant="success" title="Submitted for Admin Review!">
@@ -403,6 +435,16 @@ export const RegisterPollingUnit: React.FC = () => {
             <span className="text-[11px] text-slate-500">Step 1 of 3</span>
           </div>
 
+          {assignment && (
+            <div className="rounded-xl border border-blue-500/30 bg-blue-950/20 p-3 text-xs">
+              <p className="font-semibold text-blue-200">Assigned polling unit: {assignment.polling_unit.name} ({assignment.polling_unit.pu_code})</p>
+              <p className="mt-1 text-slate-400">
+                Election date: {formatDateTime(assignment.election_date)}
+                {isOfflineCopy ? ' · Offline assignment copy' : ''}
+              </p>
+            </div>
+          )}
+
           <div className="flex gap-2">
             <button className={toggleClass(mode === 'existing')} onClick={() => setMode('existing')}>
               Official List PU
@@ -428,7 +470,7 @@ export const RegisterPollingUnit: React.FC = () => {
 
               <ul className="flex flex-col gap-2 max-h-64 overflow-y-auto pr-1">
                 {matches.map((pu) => {
-                  const isSelected = selectedPuId === pu.id;
+                  const isSelected = activePuId === pu.id;
                   const hasCoords = pu.latitude !== null && pu.longitude !== null;
                   return (
                     <li key={pu.id}>
@@ -555,7 +597,12 @@ export const RegisterPollingUnit: React.FC = () => {
                     ? `Lat: ${position.latitude.toFixed(5)}, Lng: ${position.longitude.toFixed(5)}`
                     : 'Capture live GPS, choose a point on the map, or enter coordinates manually'}
               </div>
-              {coordsSource === 'gps' && accuracyM > 100 && <div className="text-[11px] text-amber-300">GPS accuracy must be 100 m or better. Move to an open area and recapture.</div>}
+              {coordsSource === 'gps' && accuracyM > 50 && (
+                <div className="text-[11px] text-red-300">Low GPS precision. This is a warning for the reviewer; the state administrator can still decide whether to approve.</div>
+              )}
+              {coordsSource !== 'gps' && coordsSource !== 'unset' && (
+                <div className="text-[11px] text-red-300">Manually selected coordinates have no device GPS accuracy measurement and will be clearly flagged for review.</div>
+              )}
               </div>
             </div>
 
@@ -583,6 +630,7 @@ export const RegisterPollingUnit: React.FC = () => {
                 onChange={(e) => {
                   setLatInput(e.target.value);
                   setCoordsSource('manual');
+                  setAccuracyM(1_000_000);
                   setCapturedAt(new Date().toISOString());
                 }}
                 placeholder="e.g. 12.990800"
@@ -601,6 +649,7 @@ export const RegisterPollingUnit: React.FC = () => {
                 onChange={(e) => {
                   setLngInput(e.target.value);
                   setCoordsSource('manual');
+                  setAccuracyM(1_000_000);
                   setCapturedAt(new Date().toISOString());
                 }}
                 placeholder="e.g. 7.601800"
