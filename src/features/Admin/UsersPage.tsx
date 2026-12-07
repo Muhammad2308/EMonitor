@@ -439,9 +439,12 @@ const AssignmentModal: React.FC<{
   const pollingUnits = (pollingUnitsQuery.data?.data ?? []).filter((pu: GeoPollingUnit) => pu.lga_id === Number(selectedLgaId));
   const schedulesQuery = useQuery({
     queryKey: ['election-schedules', user.state_id],
-    queryFn: async () => (await api.get('/elections/upcoming')).data.data,
+    queryFn: async () =>
+      (await api.get<{ data: { id: number; state_id?: number | null; title?: string; election_name?: string; starts_at: string }[] }>('/elections/upcoming', {
+        params: { assignable: 1 },
+      })).data ?? [],
   });
-  const schedules = (schedulesQuery.data ?? []).filter((schedule: { id: number; state_id?: number | null }) => schedule.state_id === user.state_id || schedule.state_id == null);
+  const schedules = schedulesQuery.data ?? [];
 
   const lgaMutation = useMutation({
     mutationFn: (lgaId: number) => usersAPI.assignLga(user.id, lgaId),
@@ -556,10 +559,15 @@ const AssignmentModal: React.FC<{
             {selectedLgaId && !pollingUnitsQuery.isLoading && !pollingUnitsQuery.isError && pollingUnits.length === 0 && <p className="text-sm text-amber-200">No polling units were found for the selected LGA.</p>}
             <label className="block text-sm font-semibold text-slate-300">
               Registered election
-              <select required value={scheduleId} onChange={(e) => setScheduleId(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-800 p-3 text-white" disabled={schedulesQuery.isLoading || schedules.length === 0}>
-                <option value="">Select an election</option>
-                {schedules.map((schedule: { id: number; title: string; starts_at: string }) => <option key={schedule.id} value={schedule.id}>{schedule.title} · {new Date(schedule.starts_at).toLocaleString()}</option>)}
+              <select required value={scheduleId} onChange={(e) => setScheduleId(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-800 p-3 text-white disabled:cursor-not-allowed disabled:opacity-60" disabled={schedulesQuery.isLoading || schedules.length === 0}>
+                <option value="">{schedulesQuery.isLoading ? 'Loading registered elections…' : 'Select an election'}</option>
+                {schedules.map((schedule: { id: number; title?: string; election_name?: string; starts_at: string }) => <option key={schedule.id} value={schedule.id}>{(schedule.title || schedule.election_name)} · {new Date(schedule.starts_at).toLocaleDateString()}</option>)}
               </select>
+              {!schedulesQuery.isLoading && !schedulesQuery.isError && schedules.length === 0 && (
+                <span className="mt-1.5 block text-xs font-normal text-amber-300">
+                  No active election is set for your state by the Super Admin yet. Observer assignment requires an active state election schedule.
+                </span>
+              )}
             </label>
             <div className="flex justify-end gap-3 pt-2">
               <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
@@ -610,12 +618,13 @@ const CreateUserModal: React.FC<{
   const lgaList = Array.isArray(lgas.data) ? lgas.data : (lgas.data as any)?.data ?? [];
   const elections = useQuery({
     queryKey: ['admin-user-create', 'registered-elections', form.state_id],
-    queryFn: async () => (await api.get<any>('/elections/upcoming')).data?.data ?? [],
+    queryFn: async () =>
+      (await api.get<{ data: any[] }>('/elections/upcoming', {
+        params: { assignable: 1 },
+      })).data ?? [],
     enabled: form.role === 'observer' && Boolean(form.state_id),
   });
-  const eligibleElections = (elections.data ?? []).filter((item: any) =>
-    item.state_id === form.state_id || item.state_id == null,
-  ).filter((item: any) => Number(item.contestant_registration_id) > 0);
+  const eligibleElections = (elections.data ?? []).filter((item: any) => Number(item.contestant_registration_id) > 0);
 
   useEffect(() => {
     setForm((current) => ({ ...current, state_id: lockedStateId ?? current.state_id, role: lockRole ? 'observer' : current.role }));
@@ -679,18 +688,17 @@ const CreateUserModal: React.FC<{
             </label>
           )}
 
-          {form.role === 'observer' && (
+          {form.role === 'observer' && eligibleElections.length > 0 && (
             <label className="block text-sm font-semibold text-slate-300">
-              Paid contestant election
-              <select required value={form.contestant_registration_id ?? ''}
-                disabled={elections.isLoading || eligibleElections.length === 0}
+              Linked contestant election (optional)
+              <select value={form.contestant_registration_id ?? ''}
+                disabled={elections.isLoading}
                 onChange={(e) => setForm({ ...form, contestant_registration_id: e.target.value ? Number(e.target.value) : undefined })}
                 className="mt-2 w-full bg-slate-800 border border-slate-700 rounded-xl text-white disabled:cursor-not-allowed disabled:opacity-60"
                 style={{ padding: '14px 16px', fontSize: '15px' }}>
-                <option value="">{elections.isLoading ? 'Loading paid elections…' : 'Select a paid election'}</option>
-                {eligibleElections.map((item: any) => <option key={item.contestant_registration_id} value={item.contestant_registration_id}>{item.election_name} · {new Date(item.starts_at).toLocaleDateString()}</option>)}
+                <option value="">None (assign election separately)</option>
+                {eligibleElections.map((item: any) => <option key={item.contestant_registration_id} value={item.contestant_registration_id}>{(item.title || item.election_name)} · {new Date(item.starts_at).toLocaleDateString()}</option>)}
               </select>
-              {!elections.isLoading && eligibleElections.length === 0 && <span className="mt-1 block text-xs text-amber-300">No paid election is registered for this tenant and state.</span>}
             </label>
           )}
 

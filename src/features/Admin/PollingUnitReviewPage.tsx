@@ -141,7 +141,10 @@ const AssignmentModal: React.FC<AssignmentModalProps> = ({ pu, onClose, onSucces
   });
   const schedulesQuery = useQuery({
     queryKey: ['polling-unit-assignment-schedules'],
-    queryFn: async () => (await api.get<{ data: { id: number; election_name: string; starts_at: string }[] }>('/elections/upcoming')).data,
+    queryFn: async () =>
+      (await api.get<{ data: { id: number; title?: string; election_name: string; starts_at: string }[] }>('/elections/upcoming', {
+        params: { assignable: 1 },
+      })).data ?? [],
   });
   const schedules = schedulesQuery.data ?? [];
 
@@ -160,7 +163,7 @@ const AssignmentModal: React.FC<AssignmentModalProps> = ({ pu, onClose, onSucces
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-[fadeIn_0.2s_ease-out]">
-      <div className="w-full max-w-lg rounded-2xl border border-slate-700/60 bg-slate-900 p-6 shadow-2xl flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-xl rounded-2xl border border-slate-700/60 bg-slate-900 p-6 shadow-2xl flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
         <div className="flex items-start justify-between">
           <div>
             <div className="flex items-center gap-2">
@@ -193,35 +196,32 @@ const AssignmentModal: React.FC<AssignmentModalProps> = ({ pu, onClose, onSucces
         }}>
           <div>
             <label htmlFor="assignment-observer-search" className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-              Find active observer
-            </label>
-            <input
-              id="assignment-observer-search"
-              type="search"
-              value={observerSearch}
-              onChange={(e) => setObserverSearch(e.target.value)}
-              placeholder="Search by observer name or email"
-              className="w-full rounded-xl border border-slate-700/60 bg-slate-800/50 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="assignment-observer" className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
               Observer
             </label>
-            <select
-              id="assignment-observer"
-              required
-              value={observerId}
-              onChange={(event) => setObserverId(event.target.value)}
-              disabled={observersQuery.isLoading || (observersQuery.data?.data.length ?? 0) === 0}
-              className="w-full rounded-xl border border-slate-700/60 bg-slate-800/50 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500 disabled:opacity-50"
-            >
-              <option value="">Select an observer</option>
-              {(observersQuery.data?.data ?? []).map((observer: AdminUser) => (
-                <option key={observer.id} value={observer.id}>{observer.name} · {observer.email}</option>
-              ))}
-            </select>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="assignment-observer-search"
+                type="search"
+                value={observerSearch}
+                onChange={(e) => setObserverSearch(e.target.value)}
+                placeholder="Search by observer name or email"
+                className="flex-1 min-w-0 rounded-xl border border-slate-700/60 bg-slate-800/50 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+              />
+              <select
+                id="assignment-observer"
+                aria-label="Observer"
+                required
+                value={observerId}
+                onChange={(event) => setObserverId(event.target.value)}
+                disabled={observersQuery.isLoading || (observersQuery.data?.data.length ?? 0) === 0}
+                className="flex-1 min-w-0 rounded-xl border border-slate-700/60 bg-slate-800/50 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500 disabled:opacity-50"
+              >
+                <option value="">Select an observer</option>
+                {(observersQuery.data?.data ?? []).map((observer: AdminUser) => (
+                  <option key={observer.id} value={observer.id}>{observer.name} · {observer.email}</option>
+                ))}
+              </select>
+            </div>
             {observersQuery.isLoading && <p className="mt-2 text-xs text-slate-400">Loading observers…</p>}
             {!observersQuery.isLoading && observersQuery.isSuccess && observersQuery.data.data.length === 0 && (
               <p className="mt-2 text-xs text-amber-300">No active observers match this search in your administrative scope.</p>
@@ -233,11 +233,16 @@ const AssignmentModal: React.FC<AssignmentModalProps> = ({ pu, onClose, onSucces
             <label htmlFor="assignment-election-schedule" className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
               Registered election
             </label>
-            <select id="assignment-election-schedule" required value={scheduleId} onChange={(event) => setScheduleId(event.target.value)} disabled={schedulesQuery.isLoading || schedules.length === 0} className="w-full rounded-xl border border-slate-700/60 bg-slate-800/50 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500 disabled:opacity-50">
+            <select id="assignment-election-schedule" required value={scheduleId} onChange={(event) => setScheduleId(event.target.value)} disabled={schedulesQuery.isLoading || schedules.length === 0} className="w-full rounded-xl border border-slate-700/60 bg-slate-800/50 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500 disabled:cursor-not-allowed disabled:opacity-50">
               <option value="">{schedulesQuery.isLoading ? 'Loading registered elections…' : 'Select a registered election'}</option>
-              {schedules.map((schedule) => <option key={schedule.id} value={schedule.id}>{schedule.election_name} · {new Date(schedule.starts_at).toLocaleDateString()}</option>)}
+              {schedules.map((schedule) => <option key={schedule.id} value={schedule.id}>{(schedule.title || schedule.election_name)} · {new Date(schedule.starts_at).toLocaleDateString()}</option>)}
             </select>
             {schedulesQuery.isError && <p className="mt-2 text-xs text-red-300">Could not load registered elections. Please retry.</p>}
+            {!schedulesQuery.isLoading && !schedulesQuery.isError && schedules.length === 0 && (
+              <p className="mt-2 text-xs text-amber-300">
+                No active election is set for your state by the Super Admin yet. Observer assignment requires an active state election schedule.
+              </p>
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-800">

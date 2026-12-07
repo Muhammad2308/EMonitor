@@ -72,7 +72,10 @@ const AssignmentDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   });
   const schedules = useQuery({
     queryKey: ['admin', 'assignment-schedules'],
-    queryFn: async () => (await api.get<{ data: { id: number; title: string; election_name: string; starts_at: string }[] }>('/elections/upcoming')).data,
+    queryFn: async () =>
+      (await api.get<{ data: { id: number; title?: string; election_name: string; starts_at: string }[] }>('/elections/upcoming', {
+        params: { assignable: 1 },
+      })).data ?? [],
   });
   const scheduleOptions = schedules.data ?? [];
   const selectedSchedule = scheduleOptions.find((schedule) => String(schedule.id) === scheduleId);
@@ -122,33 +125,42 @@ const AssignmentDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         }}>
           <div>
             <label htmlFor="assignment-observer-search" className="mb-1.5 block text-sm font-semibold text-slate-800 dark:text-slate-200">Observer</label>
-            <input id="assignment-observer-search" type="search" value={observerSearch} onChange={(event) => { setObserverSearch(event.target.value); setObserverId(''); }} placeholder="Search active observers by name or email" className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white" />
-            <select required aria-label="Choose observer" value={observerId} onChange={(event) => setObserverId(event.target.value)} disabled={observers.isLoading || observers.isError} className="mt-2 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white">
-              <option value="">{observers.isLoading ? 'Loading observers…' : 'Select an observer'}</option>
-              {(observers.data?.data ?? []).map((observer: AdminUser) => <option key={observer.id} value={observer.id}>{observer.name} · {observer.email}</option>)}
-            </select>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input id="assignment-observer-search" type="search" value={observerSearch} onChange={(event) => { setObserverSearch(event.target.value); setObserverId(''); }} placeholder="Search active observers by name or email" className="min-h-11 flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white" />
+              <select required aria-label="Choose observer" value={observerId} onChange={(event) => setObserverId(event.target.value)} disabled={observers.isLoading || observers.isError} className="min-h-11 flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white">
+                <option value="">{observers.isLoading ? 'Loading observers…' : 'Select an observer'}</option>
+                {(observers.data?.data ?? []).map((observer: AdminUser) => <option key={observer.id} value={observer.id}>{observer.name} · {observer.email}</option>)}
+              </select>
+            </div>
             {observers.isError && <p role="alert" className="mt-1 text-xs text-rose-700 dark:text-rose-300">Observer list unavailable. Retry the request before assigning.</p>}
             {observers.isSuccess && observers.data.data.length === 0 && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">No active observers match this search in your scope.</p>}
           </div>
 
           <div>
             <label htmlFor="assignment-unit-search" className="mb-1.5 block text-sm font-semibold text-slate-800 dark:text-slate-200">Polling unit</label>
-            <input id="assignment-unit-search" type="search" value={unitSearch} onChange={(event) => { setUnitSearch(event.target.value); setPollingUnitId(''); }} placeholder="Search by official polling-unit name or code" className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white" />
-            <select required aria-label="Choose polling unit" value={pollingUnitId} onChange={(event) => setPollingUnitId(event.target.value)} disabled={unitSearch.trim().length < 2 || pollingUnits.isLoading || pollingUnits.isError} className="mt-2 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white">
-              <option value="">{unitSearch.trim().length < 2 ? 'Enter at least 2 characters to search' : pollingUnits.isLoading ? 'Searching polling units…' : 'Select a polling unit'}</option>
-              {units.map((unit) => <option key={unit.id} value={unit.id}>{unit.pu_code} · {unit.name} · {unit.lga_name ?? 'LGA unavailable'}</option>)}
-            </select>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input id="assignment-unit-search" type="search" value={unitSearch} onChange={(event) => { setUnitSearch(event.target.value); setPollingUnitId(''); }} placeholder="Search by official polling-unit name or code" className="min-h-11 flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white" />
+              <select required aria-label="Choose polling unit" value={pollingUnitId} onChange={(event) => setPollingUnitId(event.target.value)} disabled={unitSearch.trim().length < 2 || pollingUnits.isLoading || pollingUnits.isError} className="min-h-11 flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white">
+                <option value="">{unitSearch.trim().length < 2 ? 'Enter at least 2 characters to search' : pollingUnits.isLoading ? 'Searching polling units…' : 'Select a polling unit'}</option>
+                {units.map((unit) => <option key={unit.id} value={unit.id}>{unit.pu_code} · {unit.name} · {unit.lga_name ?? 'LGA unavailable'}</option>)}
+              </select>
+            </div>
             {pollingUnits.isError && <p role="alert" className="mt-1 text-xs text-rose-700 dark:text-rose-300">Polling units could not be loaded. Check your connection and try again.</p>}
             {pollingUnits.isSuccess && units.length === 0 && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">No polling units match this search in your authorized scope.</p>}
           </div>
 
           <div>
             <label htmlFor="assignment-election-schedule" className="mb-1.5 block text-sm font-semibold text-slate-800 dark:text-slate-200">Registered election</label>
-            <select id="assignment-election-schedule" required value={scheduleId} onChange={(event) => setScheduleId(event.target.value)} disabled={schedules.isLoading || scheduleOptions.length === 0} className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white">
+            <select id="assignment-election-schedule" required value={scheduleId} onChange={(event) => setScheduleId(event.target.value)} disabled={schedules.isLoading || scheduleOptions.length === 0} className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-white">
               <option value="">{schedules.isLoading ? 'Loading registered elections…' : 'Select a registered election'}</option>
-              {scheduleOptions.map((schedule) => <option key={schedule.id} value={schedule.id}>{schedule.election_name} · {new Date(schedule.starts_at).toLocaleDateString()}</option>)}
+              {scheduleOptions.map((schedule) => <option key={schedule.id} value={schedule.id}>{(schedule.title || schedule.election_name)} · {new Date(schedule.starts_at).toLocaleDateString()}</option>)}
             </select>
             {schedules.isError && <p role="alert" className="mt-1 text-xs text-rose-700 dark:text-rose-300">Could not load registered elections.</p>}
+            {!schedules.isLoading && !schedules.isError && scheduleOptions.length === 0 && (
+              <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
+                No active election is set for your state by the Super Admin yet. Observer assignment requires an active state election schedule.
+              </p>
+            )}
           </div>
 
           {selectedObserver && selectedUnit && (

@@ -3,16 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
-  CalendarDays,
   ChevronRight,
   ClipboardList,
-  Home,
   LocateFixed,
   MapPin,
-  MessageSquare,
   Radio,
   RefreshCw,
-  ShieldCheck,
   Upload,
   UserPlus,
 } from 'lucide-react';
@@ -20,7 +16,7 @@ import { db } from '../../storage/db';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useSyncStore } from '../../store/useSyncStore';
 import { useMyAssignment } from '../Assignments/useMyAssignment';
-import { ObserverHeader } from '../../components/Observer/ObserverHeader';
+import { ObserverLayout } from '../../components/Observer/ObserverLayout';
 import { observerAPI } from '../Observer/api';
 import { NextElectionCard, UpcomingElections } from '../Observer/UpcomingElections';
 import { InboxPanel } from '../Observer/InboxPanel';
@@ -57,7 +53,6 @@ const QuickAction: React.FC<ActionProps> = ({ icon, title, hint, onClick, disabl
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
-  const logout = useAuthStore((s) => s.logout);
   const { isOnline, pendingCount, failedCount, lastSyncTime, isSyncing } = useSyncStore();
   const { assignment, isLoading, isOfflineCopy, refresh } = useMyAssignment();
   const [stats, setStats] = useState({ filed: 0, synced: 0 });
@@ -87,55 +82,18 @@ export const Dashboard: React.FC = () => {
   const hasCoordinate = pollingUnit?.latitude != null && pollingUnit?.longitude != null;
   const nextElection = elections.data?.data?.[0];
   const firstName = user?.name?.split(' ')[0] ?? 'Observer';
-  const signOut = () => { logout(); navigate('/login'); };
 
   const scrollToInbox = () => document.getElementById('inbox')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const scrollToElections = () => document.getElementById('upcoming-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-  const navItems = [
-    { label: 'Overview', icon: Home, action: () => window.scrollTo({ top: 0, behavior: 'smooth' }), active: true },
-    { label: 'My polling unit', icon: MapPin, action: () => navigate('/assignment') },
-    { label: 'Field reports', icon: ClipboardList, action: () => navigate('/report') },
-    { label: 'Inbox', icon: MessageSquare, action: scrollToInbox, badge: inbox.data?.unread_count },
-    { label: 'Elections', icon: CalendarDays, action: scrollToElections },
-  ];
 
   return (
-    <div className="observer-dashboard">
-      <aside className="observer-sidebar">
-        <div className="observer-brand">
-          <span className="observer-brand-mark"><ShieldCheck size={17} aria-hidden="true" /></span>
-          <span><strong>ElectWatch</strong><small>FIELD OPERATIONS</small></span>
-        </div>
-        <p className="observer-nav-label">Observer workspace</p>
-        <nav className="observer-nav" aria-label="Observer workspace">
-          {navItems.map(({ label, icon: Icon, action, active, badge }) => (
-            <button key={label} type="button" onClick={action} className={active ? 'is-active' : ''}>
-              <Icon size={14} aria-hidden="true" />
-              <span>{label}</span>
-              {badge ? <span className="observer-nav-badge">{badge}</span> : null}
-            </button>
-          ))}
-        </nav>
-        <div className="observer-secure">
-          <ShieldCheck size={15} aria-hidden="true" />
-          <span><strong>Secure session</strong><small>Encrypted & protected</small></span>
-        </div>
-      </aside>
-
-      <div className="observer-workspace">
-        <ObserverHeader subtitle="FIELD OPERATIONS" isOnline={isOnline} onSignOut={signOut} userInitial={user?.name} />
-        <header className="observer-topbar">
-          <div className="observer-breadcrumb">Field operations <ChevronRight size={12} aria-hidden="true" /> <strong>Overview</strong></div>
-          <div className="observer-topbar-tools">
-            <span className={`observer-connection ${isOnline ? 'is-online' : ''}`}><i />{isOnline ? 'Online mode' : 'Offline mode'}</span>
-            <button type="button" onClick={() => void refresh()} disabled={isLoading} aria-label="Refresh assignment" title="Refresh assignment"><RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} aria-hidden="true" /></button>
-            <button type="button" onClick={signOut} aria-label="Sign out" title="Sign out">{(user?.name?.[0] ?? 'O').toUpperCase()}</button>
-          </div>
-        </header>
-
-        <main className="observer-main">
-          <div className="observer-content">
+    <ObserverLayout
+      title="Overview"
+      subtitle="FIELD OPERATIONS"
+      onRefresh={() => void refresh()}
+      isRefreshing={isLoading}
+    >
+      <div className="observer-dashboard">
+        <div className="observer-content">
             <section className="observer-greeting">
               <div>
                 <p className="observer-eyebrow">Observer console</p>
@@ -246,9 +204,8 @@ export const Dashboard: React.FC = () => {
             </section>
 
             <div className="observer-inbox-card"><InboxPanel /></div>
-          </div>
-        </main>
+        </div>
       </div>
-    </div>
+    </ObserverLayout>
   );
 };
