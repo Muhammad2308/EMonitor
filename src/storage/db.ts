@@ -37,7 +37,9 @@ export interface PollingUnit {
 
 export interface ElectionSchedule {
   id: number;
+  title?: string | null;
   starts_at: string;
+  ends_at?: string | null;
   status?: 'scheduled' | 'active' | 'postponed' | 'completed' | string;
   election?: { id: number; name: string; type?: string } | null;
 }
