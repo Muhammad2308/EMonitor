@@ -1,11 +1,89 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ChevronDown, Check } from 'lucide-react';
-import { useElectionScopeStore, PRESET_SCOPES } from '../../store/useElectionScopeStore';
+import { useQuery } from '@tanstack/react-query';
+import { ChevronDown, Check, Loader2 } from 'lucide-react';
+import api from '../../api';
+import {
+  useElectionScopeStore,
+  ALL_SCOPE,
+  type ElectionScope,
+  type ElectionScopeStatus,
+} from '../../store/useElectionScopeStore';
+
+type ElectionSchedule = {
+  id: number;
+  election_id: number;
+  state_id: number | null;
+  title: string;
+  starts_at: string;
+  ends_at: string;
+  accreditation_starts_at: string | null;
+  status: string;
+  election_name: string;
+  election_type: string;
+  scope: 'national' | 'state';
+  state_name: string | null;
+  created_by_name?: string;
+};
+
+type ApiList<T> = { data: T[] };
+
+const STATUS_DOT: Record<ElectionScopeStatus, string> = {
+  all: 'bg-indigo-400',
+  active: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)] animate-pulse',
+  scheduled: 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.7)]',
+  postponed: 'bg-orange-400 shadow-[0_0_6px_rgba(251,146,60,0.7)]',
+  closed: 'bg-slate-500',
+  cancelled: 'bg-rose-500',
+};
+
+const STATUS_TEXT: Record<ElectionScopeStatus, string> = {
+  all: 'text-indigo-400',
+  active: 'text-emerald-400',
+  scheduled: 'text-amber-400',
+  postponed: 'text-orange-400',
+  closed: 'text-slate-400',
+  cancelled: 'text-rose-400',
+};
+
+const STATUS_LABEL: Record<ElectionScopeStatus, string> = {
+  all: 'Overview',
+  active: 'Active',
+  scheduled: 'Scheduled',
+  closed: 'Closed',
+  postponed: 'Postponed',
+  cancelled: 'Cancelled',
+};
+
+const KNOWN_STATUSES: ElectionScopeStatus[] = ['active', 'scheduled', 'closed', 'postponed', 'cancelled'];
+
+function normalizeStatus(status: string): ElectionScopeStatus {
+  return KNOWN_STATUSES.includes(status as ElectionScopeStatus)
+    ? (status as ElectionScopeStatus)
+    : 'scheduled';
+}
+
+function scheduleToScope(schedule: ElectionSchedule): ElectionScope {
+  return {
+    id: `schedule-${schedule.id}`,
+    label: schedule.title,
+    stateId: schedule.state_id,
+    stateName: schedule.state_name ?? 'Nationwide',
+    status: normalizeStatus(schedule.status),
+    electionType: schedule.election_name,
+    startsAt: schedule.starts_at,
+  };
+}
 
 export const GlobalElectionFilter: React.FC = () => {
   const [open, setOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const { currentScope, setScope } = useElectionScopeStore();
+
+  const schedulesQuery = useQuery({
+    queryKey: ['super-admin', 'election-schedules'],
+    queryFn: () => api.get<ApiList<ElectionSchedule>>('/elections/schedules'),
+    staleTime: 60_000,
+  });
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -17,16 +95,14 @@ export const GlobalElectionFilter: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const getStatusDot = (status: string) => {
-    switch (status) {
-      case 'active':
-        return <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)] animate-pulse" />;
-      case 'upcoming':
-        return <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.8)]" />;
-      default:
-        return <span className="w-2 h-2 rounded-full bg-indigo-400" />;
-    }
-  };
+  const scopes: ElectionScope[] = [
+    ALL_SCOPE,
+    ...(schedulesQuery.data?.data ?? []).map(scheduleToScope),
+  ];
+
+  const getStatusDot = (status: ElectionScopeStatus) => (
+    <span className={`w-2 h-2 rounded-full ${STATUS_DOT[status]}`} />
+  );
 
   return (
     <div className="relative" ref={dropdownRef}>
@@ -48,41 +124,56 @@ export const GlobalElectionFilter: React.FC = () => {
           </div>
 
           <div className="p-1.5 flex flex-col gap-1 max-h-80 overflow-y-auto custom-scrollbar">
-            {PRESET_SCOPES.map((scope) => {
-              const isSelected = scope.id === currentScope.id;
-              return (
-                <button
-                  key={scope.id}
-                  onClick={() => {
-                    setScope(scope.id);
-                    setOpen(false);
-                  }}
-                  className={`w-full text-left px-3 py-2.5 rounded-xl transition-all flex items-start justify-between gap-2.5 ${
-                    isSelected
-                      ? 'bg-indigo-600/20 border border-indigo-500/40 text-white'
-                      : 'hover:bg-slate-900 text-slate-300 hover:text-white border border-transparent'
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <div className="mt-1 shrink-0">{getStatusDot(scope.status)}</div>
-                    <div className="min-w-0">
-                      <p className="font-medium text-xs leading-tight truncate">{scope.label}</p>
-                      <div className="flex items-center gap-2 mt-1 text-[10px] text-slate-400 font-mono">
-                        <span>{scope.electionType || 'Official Contest'}</span>
-                        <span>·</span>
-                        <span>{scope.puCount.toLocaleString()} PUs</span>
+            {schedulesQuery.isLoading ? (
+              <div className="flex items-center justify-center gap-2 px-3 py-6 text-[11px] text-slate-400">
+                <Loader2 size={14} className="animate-spin" />
+                <span>Loading registered elections…</span>
+              </div>
+            ) : schedulesQuery.isError ? (
+              <div className="px-3 py-6 text-center text-[11px] text-rose-400">
+                Could not load registered elections.
+              </div>
+            ) : (
+              scopes.map((scope) => {
+                const isSelected = scope.id === currentScope.id;
+                return (
+                  <button
+                    key={scope.id}
+                    onClick={() => {
+                      setScope(scope);
+                      setOpen(false);
+                    }}
+                    className={`w-full text-left px-3 py-2.5 rounded-xl transition-all flex items-start justify-between gap-2.5 ${
+                      isSelected
+                        ? 'bg-indigo-600/20 border border-indigo-500/40 text-white'
+                        : 'hover:bg-slate-900 text-slate-300 hover:text-white border border-transparent'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="mt-1 shrink-0">{getStatusDot(scope.status)}</div>
+                      <div className="min-w-0">
+                        <p className="font-medium text-xs leading-tight truncate">{scope.label}</p>
+                        <div className="flex items-center gap-2 mt-1 text-[10px] text-slate-400 font-mono">
+                          <span className="truncate">{scope.electionType || 'Official Contest'}</span>
+                          <span>·</span>
+                          <span className={`shrink-0 ${STATUS_TEXT[scope.status]}`}>{STATUS_LABEL[scope.status]}</span>
+                          <span>·</span>
+                          <span className="truncate">{scope.stateName}</span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  {isSelected && <Check size={14} className="text-indigo-400 shrink-0 mt-1" />}
-                </button>
-              );
-            })}
+                    {isSelected && <Check size={14} className="text-indigo-400 shrink-0 mt-1" />}
+                  </button>
+                );
+              })
+            )}
           </div>
 
           <div className="px-3 py-2 border-t border-slate-800/80 bg-slate-900/40 text-[10px] text-slate-400 flex items-center justify-between font-mono">
-            <span>Dynamic Cascade:</span>
-            <span className="text-emerald-400">All Metrics Synced</span>
+            <span>Registered Elections:</span>
+            <span className="text-emerald-400">
+              {schedulesQuery.isSuccess ? `${schedulesQuery.data?.data.length ?? 0} schedules synced` : 'Syncing…'}
+            </span>
           </div>
         </div>
       )}

@@ -44,4 +44,16 @@ class InboxController extends Controller
 
         return response()->json(['message' => 'All marked as read.']);
     }
+
+    public function destroy(Request $request, string $id)
+    {
+        $item = InboxNotification::query()
+            ->where('user_id', $request->user()->id)
+            ->where('tenant_id', $request->user()->tenant_id)
+            ->findOrFail($id);
+
+        $item->delete();
+
+        return response()->json(['message' => 'Notification removed.']);
+    }
 }

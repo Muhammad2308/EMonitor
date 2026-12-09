@@ -10,7 +10,11 @@ export interface User {
     roles?: string[];
     state_id?: number | null;
     state_name?: string | null;
+    lga_id?: number | null;
+    lga_name?: string | null;
     status?: string;
+    must_change_password?: boolean;
+    email_verified?: boolean;
 }
 
 interface AuthState {
@@ -18,6 +22,7 @@ interface AuthState {
     token: string | null;
     isAuthenticated: boolean;
     setAuth: (user: User, token: string) => void;
+    updateUser: (patch: Partial<User>) => void;
     logout: () => void;
 }
 
@@ -32,6 +37,10 @@ export const useAuthStore = create<AuthState>()(
                 const role = user.role || user.role_type;
                 set({ user: { ...user, role }, token, isAuthenticated: true });
             },
+            updateUser: (patch) =>
+                set((state) => ({
+                    user: state.user ? { ...state.user, ...patch } : null,
+                })),
             logout: () => {
                 localStorage.removeItem('auth_token');
                 set({ user: null, token: null, isAuthenticated: false });

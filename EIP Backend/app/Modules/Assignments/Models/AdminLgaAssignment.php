@@ -22,6 +22,7 @@ class AdminLgaAssignment extends Model
         'user_id',
         'lga_id',
         'assigned_by',
+        'platform_assigned_by',
         'is_active',
         'assigned_at',
     ];

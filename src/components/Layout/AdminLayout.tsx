@@ -60,7 +60,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
         <Sidebar />
 
         {/* Main Content Area */}
-        <div className="flex flex-1 flex-col overflow-hidden relative z-10">
+        <div className="flex flex-1 flex-col overflow-hidden relative">
           {/* Header — desktop only */}
           <Header />
           {/* Top bar — mobile/tablet only */}

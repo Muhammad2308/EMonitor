@@ -368,6 +368,8 @@ export const ElectionMonitoring: React.FC = () => {
           incident_time: new Date().toISOString(),
           latitude: point.latitude,
           longitude: point.longitude,
+          location_accuracy_m: point.accuracy,
+          captured_at: point.capturedAt,
         });
         id = response.incident.id;
         setIncidentId(id);
@@ -472,7 +474,7 @@ export const ElectionMonitoring: React.FC = () => {
                 {point.latitude.toFixed(6)}, {point.longitude.toFixed(6)} · ±{Math.round(point.accuracy)} m
               </p>
             )}
-            {!online && <p className="mt-3 text-sm text-amber-300">Offline — live GPS and incident delivery require an internet connection.</p>}
+            {!online && <p className="mt-3 text-sm text-amber-300">Offline — live GPS sharing is paused. Incidents and attached evidence will be queued on this device and sent when the connection returns.</p>}
           </article>
         </section>
 

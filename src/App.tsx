@@ -28,6 +28,7 @@ const ObserverHelpPage = lazy(() => import('./features/Observer/ObserverHelpPage
 const SuperAdminGeoAuditPage = lazy(() => import('./features/Admin/SuperAdmin/SuperAdminGeoAuditPage'));
 const SuperAdminIncidentsPage = lazy(() => import('./features/Admin/SuperAdmin/SuperAdminIncidentsPage'));
 const ElectionsPage = lazy(() => import('./features/Admin/SuperAdmin/ElectionsPage'));
+const AccessControlPage = lazy(() => import('./features/Admin/SuperAdmin/AccessControlPage'));
 const AcceptStateAdminInvitationPage = lazy(() => import('./features/Auth/AcceptStateAdminInvitationPage').then((module) => ({ default: module.AcceptStateAdminInvitationPage })));
 const ForcePasswordChangePage = lazy(() => import('./features/Auth/ForcePasswordChangePage').then((module) => ({ default: module.ForcePasswordChangePage })));
 
@@ -131,6 +132,16 @@ const App: React.FC = () => {
             <Route
               path="/admin/platform-incidents"
               element={<AdminRoute><SuperAdminIncidentsPage /></AdminRoute>}
+            />
+
+            {/* Superadmin Access Control — roles, permissions & users */}
+            <Route
+              path="/admin/access-control"
+              element={
+                <AdminRoute>
+                  {isSuperAdmin ? <AccessControlPage /> : <Navigate to={homeRouteForRole(role)} replace />}
+                </AdminRoute>
+              }
             />
 
             <Route path="/observer" element={<Navigate to="/dashboard" replace />} />

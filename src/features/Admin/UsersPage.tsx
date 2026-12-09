@@ -612,7 +612,7 @@ const CreateUserModal: React.FC<{
   const needsLga = form.role === 'observer' || form.role === 'state_admin';
   const lgas = useQuery({
     queryKey: ['admin-user-create', 'lgas', form.state_id, form.role],
-    queryFn: () => api.get<any[]>('/geography/lgas', { params: { state_id: form.state_id } }),
+    queryFn: () => api.get<any[]>('/geography/lgas', { params: { state_id: form.state_id, for_observer_assignment: form.role === 'observer' ? 1 : undefined } }),
     enabled: needsLga && Boolean(form.state_id),
   });
   const lgaList = Array.isArray(lgas.data) ? lgas.data : (lgas.data as any)?.data ?? [];
@@ -671,7 +671,7 @@ const CreateUserModal: React.FC<{
 
           {needsLga && (
             <label className="block text-sm font-semibold text-slate-300">
-              Assigned LGA
+              {form.role === 'observer' ? 'Observer LGA' : 'Assigned LGA'}
               <select
                 required
                 value={form.lga_id ?? ''}
@@ -684,7 +684,7 @@ const CreateUserModal: React.FC<{
                 {lgaList.map((lga: GeoLga) => <option key={lga.id} value={lga.id}>{lga.name}</option>)}
               </select>
               {lgas.isError && <span className="mt-1 block text-xs text-red-300">Could not load LGAs for this state.</span>}
-              {!lgas.isLoading && !lgas.isError && form.state_id && lgaList.length === 0 && <span className="mt-1 block text-xs text-amber-300">No LGAs are available in this state or assigned to your account.</span>}
+              {!lgas.isLoading && !lgas.isError && form.state_id && lgaList.length === 0 && <span className="mt-1 block text-xs text-amber-300">No LGAs are available in this state.</span>}
             </label>
           )}
 

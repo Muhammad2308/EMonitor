@@ -136,7 +136,13 @@ class SyncManager {
                 }
             }
 
-            await api[method](endpoint, payload);
+            await api[method](
+                endpoint,
+                payload,
+                payload instanceof FormData
+                    ? { headers: { 'Content-Type': 'multipart/form-data' } }
+                    : undefined
+            );
             await db.queued_actions.update(action.id, { status: 'synced' });
             await this.markEntitySynced(action);
             window.dispatchEvent(new CustomEvent('sync:action-complete', { detail: { type: action.type } }));

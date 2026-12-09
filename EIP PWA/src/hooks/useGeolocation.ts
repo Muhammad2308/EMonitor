@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 
 interface GeoPosition {
     latitude: number;
@@ -15,6 +15,7 @@ interface GeolocationState {
 }
 
 export const useGeolocation = (options?: PositionOptions) => {
+    const watchId = useRef<number | null>(null);
     const [state, setState] = useState<GeolocationState>({
         position: null,
         error: null,
@@ -22,15 +23,24 @@ export const useGeolocation = (options?: PositionOptions) => {
         hasLock: false,
     });
 
+    const stopTracking = useCallback(() => {
+        if (watchId.current !== null && navigator.geolocation) {
+            navigator.geolocation.clearWatch(watchId.current);
+        }
+        watchId.current = null;
+        setState((current) => ({ ...current, isTracking: false }));
+    }, []);
+
     const startTracking = useCallback(() => {
         if (!navigator.geolocation) {
-            setState((s) => ({ ...s, error: 'Geolocation not supported' }));
-            return;
+            setState((current) => ({ ...current, error: 'Geolocation not supported', isTracking: false }));
+            return undefined;
         }
 
-        setState((s) => ({ ...s, isTracking: true }));
+        if (watchId.current !== null) navigator.geolocation.clearWatch(watchId.current);
+        setState((current) => ({ ...current, error: null, isTracking: true }));
 
-        const watchId = navigator.geolocation.watchPosition(
+        const id = navigator.geolocation.watchPosition(
             (pos) => {
                 setState({
                     position: {
@@ -45,7 +55,11 @@ export const useGeolocation = (options?: PositionOptions) => {
                 });
             },
             (err) => {
-                setState((s) => ({ ...s, error: err.message, hasLock: false }));
+                setState((current) => ({ ...current, error: err.message, isTracking: false, hasLock: false }));
+                if (err.code === 1 && watchId.current !== null) {
+                    navigator.geolocation.clearWatch(watchId.current);
+                    watchId.current = null;
+                }
             },
             {
                 enableHighAccuracy: true,
@@ -54,11 +68,22 @@ export const useGeolocation = (options?: PositionOptions) => {
                 ...options,
             }
         );
+        watchId.current = id;
 
-        return () => navigator.geolocation.clearWatch(watchId);
+        return () => {
+            if (watchId.current === id) {
+                navigator.geolocation.clearWatch(id);
+                watchId.current = null;
+                setState((current) => ({ ...current, isTracking: false }));
+            }
+        };
     }, [options]);
 
-    return { ...state, startTracking };
+    useEffect(() => () => {
+        if (watchId.current !== null && navigator.geolocation) navigator.geolocation.clearWatch(watchId.current);
+    }, []);
+
+    return { ...state, startTracking, stopTracking };
 };
 
 /**

@@ -114,6 +114,8 @@ export const pollingUnitSubmissionsAPI = {
 export const geographyAPI = {
   stats: (): Promise<PollingUnitStats> =>
     api.get('/geography/polling-units/stats'),
+  states: (): Promise<{ id: number; name: string; iso_code?: string }[]> =>
+    api.get('/geography/states'),
   lgas: (): Promise<GeoLga[]> =>
     api.get('/geography/lgas'),
   wards: (lgaId?: number): Promise<GeoWard[]> =>

@@ -61,7 +61,9 @@ class GeographicScope
             return $query->whereHas('assignments', function (Builder $assignments) use ($user) {
                 $assignments->where('observer_id', $user->id)
                     ->where('tenant_id', $user->tenant_id)
-                    ->where('status', 'active');
+                    ->where('status', 'accepted')
+                    ->whereNotNull('election_schedule_id')
+                    ->whereDate('election_date', '>=', now()->toDateString());
             });
         }
 

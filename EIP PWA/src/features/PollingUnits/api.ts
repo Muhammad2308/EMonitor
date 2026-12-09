@@ -21,6 +21,8 @@ export interface PollingUnitSubmission {
     name: string;
     latitude: number | null;
     longitude: number | null;
+    ward_name?: string | null;
+    lga_name?: string | null;
     is_registered?: boolean;
     image_url?: string | null;
   };
@@ -82,6 +84,7 @@ export interface PollingUnitQueryParams {
   page?: number;
   per_page?: number;
   all?: boolean;
+  state_id?: number;
 }
 
 export interface PaginatedResponse<T> {
@@ -102,7 +105,7 @@ export const pollingUnitSubmissionsAPI = {
     api.get('/polling-units/submissions/mine'),
   list: (status: SubmissionStatus): Promise<{ data: PollingUnitSubmission[] }> =>
     api.get('/polling-units/submissions', { params: { status } }),
-  approve: (id: number, body: { pu_code?: string; name?: string }): Promise<{ data: PollingUnitSubmission }> =>
+  approve: (id: number, body: { pu_code?: string; name?: string; review_note?: string }): Promise<{ data: PollingUnitSubmission }> =>
     api.post(`/polling-units/submissions/${id}/approve`, body),
   reject: (id: number, review_note: string): Promise<{ data: PollingUnitSubmission }> =>
     api.post(`/polling-units/submissions/${id}/reject`, { review_note }),
@@ -111,6 +114,8 @@ export const pollingUnitSubmissionsAPI = {
 export const geographyAPI = {
   stats: (): Promise<PollingUnitStats> =>
     api.get('/geography/polling-units/stats'),
+  states: (): Promise<{ id: number; name: string; iso_code?: string }[]> =>
+    api.get('/geography/states'),
   lgas: (): Promise<GeoLga[]> =>
     api.get('/geography/lgas'),
   wards: (lgaId?: number): Promise<GeoWard[]> =>

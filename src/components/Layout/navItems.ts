@@ -95,4 +95,12 @@ export const superAdminNavItems: NavItem[] = [
     icon: ShieldCheck,
     href: '/admin/audit',
   },
+  {
+    id: 'access-control',
+    label: 'Access Control',
+    shortLabel: 'Access',
+    subtitle: 'Roles, Permissions & Users',
+    icon: ShieldCheck,
+    href: '/admin/access-control',
+  },
 ];

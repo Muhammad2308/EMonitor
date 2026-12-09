@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Circle, Polyline, useMap } from 'react-leaflet';
+import { useLiveQuery } from 'dexie-react-hooks';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import {
@@ -20,9 +21,8 @@ import {
 import { useGeolocation, calculateDistance } from '../../hooks/useGeolocation';
 import { syncManager } from '../../api/SyncManager';
 import { useMyAssignment } from '../Assignments/useMyAssignment';
-import { useAuthStore } from '../../store/useAuthStore';
-import { useSyncStore } from '../../store/useSyncStore';
-import { ObserverHeader } from '../../components/Observer/ObserverHeader';
+import { ObserverLayout } from '../../components/Observer/ObserverLayout';
+import { db } from '../../storage/db';
 
 const MAX_DISTANCE = 500; // 500 meters geofence radius
 
@@ -71,20 +71,25 @@ const MapController: React.FC<{
 
 export const CheckIn: React.FC = () => {
   const navigate = useNavigate();
-  const user = useAuthStore((s) => s.user);
-  const logout = useAuthStore((s) => s.logout);
-  const { isOnline } = useSyncStore();
-  const { position, hasLock, error: gpsError, startTracking } = useGeolocation();
+  const { position, hasLock, isTracking, error: gpsError, startTracking, stopTracking } = useGeolocation();
   const { assignment, isLoading, refresh } = useMyAssignment();
-  const [checkInStatus, setCheckInStatus] = useState<'idle' | 'submitting' | 'done'>('idle');
+  const [submitting, setSubmitting] = useState(false);
+  const [checkInActionId, setCheckInActionId] = useState<string | null>(null);
+  const [checkInError, setCheckInError] = useState('');
   const [recenterTrigger, setRecenterTrigger] = useState(0);
-
+  const [now, setNow] = useState(0);
+  const checkInAction = useLiveQuery(
+    () => checkInActionId ? db.queued_actions.get(checkInActionId) : undefined,
+    [checkInActionId],
+  );
   useEffect(() => {
-    const stop = startTracking();
+    const initialTimer = window.setTimeout(() => setNow(Date.now()), 0);
+    const timer = window.setInterval(() => setNow(Date.now()), 5_000);
     return () => {
-      if (stop) stop();
+      window.clearTimeout(initialTimer);
+      window.clearInterval(timer);
     };
-  }, [startTracking]);
+  }, []);
 
   const assignedPU = assignment?.polling_unit;
   const assignedLatitude = assignedPU?.latitude;
@@ -113,34 +118,43 @@ export const CheckIn: React.FC = () => {
         )
       : null;
 
-  const isWithinRange = distance !== null && distance <= MAX_DISTANCE;
+  const hasFreshFix = now > 0 && position !== null && now - position.timestamp <= 60_000;
+  const isWithinRange = isTracking && hasFreshFix && distance !== null && distance <= MAX_DISTANCE;
 
   const handleCheckIn = async () => {
-    if (!position || !isWithinRange || !assignedPU) return;
+    if (!position || !isTracking || !hasFreshFix || !isWithinRange || !assignedPU || assignment?.status !== 'accepted') return;
 
-    setCheckInStatus('submitting');
+    setSubmitting(true);
+    setCheckInError('');
     try {
-      await syncManager.queueAction(
+      const actionId = await syncManager.queueAction(
         'CHECK_IN',
         {
           polling_unit_id: assignedPU.id,
           latitude: position.latitude,
           longitude: position.longitude,
           check_in_time: new Date().toISOString(),
-          distance_from_pu: Math.round(distance!),
+          distance_from_pu: Math.round(distance ?? 0),
         },
         10
       );
-      setCheckInStatus('done');
-    } catch (e) {
-      console.error(e);
-      setCheckInStatus('idle');
+      setCheckInActionId(actionId);
+    } catch (error) {
+      setCheckInError(error instanceof Error ? error.message : 'Check-in could not be saved on this device.');
+    }
+    finally {
+      setSubmitting(false);
     }
   };
 
-  const signOut = () => {
-    logout();
-    navigate('/login');
+  const retryCheckIn = async () => {
+    if (!checkInActionId) return;
+    try {
+      await syncManager.retryAction(checkInActionId);
+      setCheckInError('');
+    } catch (error) {
+      setCheckInError(error instanceof Error ? error.message : 'The check-in could not be retried.');
+    }
   };
 
   const formatDistance = (m: number) => {
@@ -150,64 +164,57 @@ export const CheckIn: React.FC = () => {
 
   if (isLoading) {
     return (
-      <div className="field-shell">
-        <style>{css}</style>
-        <ObserverHeader subtitle="FIELD OPERATIONS" onSignOut={signOut} userInitial={user?.name} />
-        <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-slate-400">
-          <div className="w-10 h-10 border-4 border-blue-500/30 border-t-blue-500 rounded-full animate-spin mb-4" />
-          <p className="font-semibold text-slate-300">Loading assignment details...</p>
+      <ObserverLayout title="Check in" subtitle="PRESENCE VERIFICATION">
+        <div className="field-shell">
+          <style>{css}</style>
+          <div className="min-h-[50vh] flex flex-col items-center justify-center p-6 text-slate-400">
+            <div className="w-10 h-10 border-4 border-blue-500/30 border-t-blue-500 rounded-full animate-spin mb-4" />
+            <p className="font-semibold text-slate-300">Loading assignment details...</p>
+          </div>
         </div>
-      </div>
+      </ObserverLayout>
     );
   }
 
-  if (!assignedPU || !hasVerifiedCoordinates || !puPos) {
+  if (!assignedPU || assignment?.status !== 'accepted' || !hasVerifiedCoordinates || !puPos) {
     return (
-      <div className="field-shell">
-        <style>{css}</style>
-        <ObserverHeader
-          subtitle="CHECK-IN"
-          onBack={() => navigate('/dashboard')}
-          backLabel="Back to dashboard"
-          onSignOut={signOut}
-          userInitial={user?.name}
-        />
-        <main className="field-main">
+      <ObserverLayout title="Check in" subtitle="PRESENCE VERIFICATION" backTo="/dashboard" onRefresh={() => void refresh()}>
+        <div className="field-shell">
+          <style>{css}</style>
+          <main className="field-main">
           <div className="empty-card">
             <AlertCircle size={44} className="text-amber-500 mb-3" />
             <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 mb-2">
-              No Approved Coordinates
+              {!assignedPU ? 'No assignment available' : assignment.status !== 'accepted' ? 'Accept your assignment first' : 'No approved coordinates'}
             </h2>
             <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mb-6">
               {!assignedPU
                 ? 'You currently have no active polling unit assignment.'
-                : 'This polling unit does not have verified GPS coordinates yet. Please verify the polling unit location first.'}
+                : assignment.status !== 'accepted'
+                  ? 'Check-in is available only after you accept this polling-unit assignment.'
+                  : 'This polling unit does not have verified GPS coordinates yet. Submit location evidence and wait for State Admin approval.'}
             </p>
             <button
               className="secondary-action max-w-xs"
-              onClick={() => navigate(assignedPU ? '/assignment' : '/dashboard')}
+              onClick={() => navigate(!assignedPU ? '/observer/elections' : assignment.status !== 'accepted' ? '/assignment' : '/register-polling-unit')}
             >
-              {assignedPU ? 'Verify Polling Unit Location' : 'Return to Dashboard'}
+              {!assignedPU ? 'View elections & assignments' : assignment.status !== 'accepted' ? 'Review assignment' : 'Verify Polling Unit Location'}
             </button>
           </div>
-        </main>
-      </div>
+          </main>
+        </div>
+      </ObserverLayout>
     );
   }
 
   return (
-    <div className="field-shell">
-      <style>{css}</style>
-      <ObserverHeader
-        subtitle="PRESENCE VERIFICATION"
-        onBack={() => navigate('/dashboard')}
-        backLabel="Back to dashboard"
-        isOnline={isOnline}
-        onSignOut={signOut}
-        userInitial={user?.name}
-      />
-
-      <main className="field-main">
+    <ObserverLayout title="Check in at polling unit" subtitle="PRESENCE VERIFICATION" backTo="/dashboard" onRefresh={() => {
+      void refresh();
+      setRecenterTrigger((prev) => prev + 1);
+    }}>
+      <div className="field-shell">
+        <style>{css}</style>
+        <main className="field-main">
         <section className="intro">
           <div>
             <p className="eyebrow">FIELD PRESENCE VERIFICATION</p>
@@ -225,6 +232,20 @@ export const CheckIn: React.FC = () => {
           </button>
         </section>
 
+        <section className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div>
+            <p className="font-bold">{isTracking ? 'Location is active for this check-in' : position ? 'Location is stopped; last fix is not live' : 'Location is off'}</p>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+              {gpsError || (position
+                ? `GPS accuracy ±${Math.round(position.accuracy)} m · ${hasFreshFix ? 'fresh fix' : 'fix is older than 1 minute'}${hasLock ? ' · good accuracy' : ''}`
+                : 'Start location when you are ready to confirm your presence.')}
+            </p>
+          </div>
+          <button type="button" onClick={() => { if (isTracking) stopTracking(); else startTracking(); }} className={`min-h-11 rounded-xl px-4 text-sm font-bold text-white ${isTracking ? 'bg-rose-700' : 'bg-blue-700'}`}>
+            {isTracking ? 'Stop location' : 'Use current location'}
+          </button>
+        </section>
+
         <div className="checkin-grid">
           {/* Left Column: Live Geofence Map */}
           <section className="map-card">
@@ -233,7 +254,7 @@ export const CheckIn: React.FC = () => {
                 <Navigation size={15} /> LIVE LOCATION & GEOFENCE MAP
               </span>
               <span className={`status-pill ${isWithinRange ? 'within' : 'outside'}`}>
-                {isWithinRange ? 'Within Range (✓)' : 'Outside Geofence (✗)'}
+                {isWithinRange ? 'Within Range' : !isTracking ? 'Location Off' : !hasFreshFix ? 'GPS Fix Stale' : 'Outside Geofence'}
               </span>
             </div>
 
@@ -285,7 +306,7 @@ export const CheckIn: React.FC = () => {
                     <Popup>
                       <div className="p-1">
                         <strong className="text-slate-800 dark:text-slate-100 block font-bold text-sm">
-                          Your Current Location
+                          {isTracking ? 'Your Current Location' : 'Your Last Location (not updating)'}
                         </strong>
                         <span className="text-xs text-slate-500 block">
                           GPS Accuracy: ±{Math.round(position?.accuracy ?? 0)}m
@@ -451,16 +472,38 @@ export const CheckIn: React.FC = () => {
 
             {/* Check-In Action Card */}
             <article className="action-box">
-              {checkInStatus === 'done' ? (
+              {checkInAction?.status === 'synced' ? (
                 <div className="checkin-success">
                   <CheckCircle2 size={42} className="text-emerald-500 mb-2" />
-                  <h3>Check-In Verified!</h3>
-                  <p>Your presence has been successfully registered and queued for sync.</p>
+                  <h3>Check-in received by the server</h3>
+                  <p>Your presence confirmation was received. This does not mean that incident or polling-unit verification decisions are complete.</p>
                   <span className="timestamp">
-                    <Clock size={13} /> Checked in at {new Date().toLocaleTimeString()}
+                    <Clock size={13} /> Sent at {new Date(String(checkInAction.payload.check_in_time ?? checkInAction.created_at)).toLocaleTimeString()}
                   </span>
                   <button className="secondary-action mt-4" onClick={() => navigate('/dashboard')}>
                     Return to Dashboard
+                  </button>
+                </div>
+              ) : checkInAction?.status === 'failed' || checkInAction?.status === 'conflict' ? (
+                <div className="space-y-3">
+                  <h3 className="font-bold text-rose-700 dark:text-rose-300">
+                    {checkInAction.status === 'conflict' ? 'Check-in needs administrator review' : 'Check-in could not sync'}
+                  </h3>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{checkInAction.last_error || 'The server has not confirmed this check-in.'}</p>
+                  {checkInAction.status === 'failed' && (
+                    <button type="button" onClick={() => void retryCheckIn()} className="min-h-10 rounded-lg border border-slate-300 px-3 text-sm font-bold dark:border-slate-700">
+                      Retry sync
+                    </button>
+                  )}
+                </div>
+              ) : checkInActionId ? (
+                <div role="status" className="checkin-success">
+                  <Clock size={35} className="mx-auto mb-2 text-amber-500" />
+                  <h3>Check-in saved; awaiting server confirmation</h3>
+                  <p>This device has queued your check-in. It is not yet confirmed by the server.</p>
+                  <span className="timestamp">{checkInAction?.status === 'syncing' ? 'Sending now…' : 'Waiting for a connection…'}</span>
+                  <button className="secondary-action mt-4" onClick={() => navigate('/observer/reports')}>
+                    View report and sync status
                   </button>
                 </div>
               ) : (
@@ -477,14 +520,15 @@ export const CheckIn: React.FC = () => {
                     </div>
                   </div>
 
+                  {checkInError && <p role="alert" className="mb-3 text-sm text-rose-700 dark:text-rose-300">{checkInError}</p>}
                   <button
                     onClick={handleCheckIn}
-                    disabled={!isWithinRange || checkInStatus === 'submitting'}
+                    disabled={!isWithinRange || submitting || assignment.status !== 'accepted'}
                     className={`checkin-submit-btn ${
                       isWithinRange ? 'active' : 'disabled'
                     }`}
                   >
-                    {checkInStatus === 'submitting' ? (
+                    {submitting ? (
                       <>
                         <RefreshCw size={20} className="spin" /> Submitting Check-In...
                       </>
@@ -504,13 +548,14 @@ export const CheckIn: React.FC = () => {
           </section>
         </div>
       </main>
-    </div>
+      </div>
+    </ObserverLayout>
   );
 };
 
 const css = `
 .field-shell {
-  min-height: 100vh;
+  min-height: auto;
   background: #f4f7fb;
   color: #142033;
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;

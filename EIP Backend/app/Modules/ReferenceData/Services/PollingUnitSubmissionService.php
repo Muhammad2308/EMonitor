@@ -3,6 +3,7 @@
 namespace App\Modules\ReferenceData\Services;
 
 use App\Models\User;
+use App\Modules\Assignments\Models\ObserverAssignment;
 use App\Modules\Inbox\Services\InboxService;
 use App\Modules\ReferenceData\Models\PollingUnit;
 use App\Modules\ReferenceData\Models\PollingUnitSubmission;
@@ -28,20 +29,71 @@ class PollingUnitSubmissionService
     ];
 
     /**
+     * Find an accepted observer assignment for the polling unit tied to an active/scheduled election for the observer's state.
+     */
+    private function findActiveAcceptedAssignment(User $observer, int $pollingUnitId): ?ObserverAssignment
+    {
+        $tenantScope = DB::table('tenants')->where('id', $observer->tenant_id)->value('scope');
+
+        return ObserverAssignment::query()
+            ->where('observer_assignments.tenant_id', $observer->tenant_id)
+            ->where('observer_assignments.observer_id', $observer->id)
+            ->where('observer_assignments.polling_unit_id', $pollingUnitId)
+            ->where('observer_assignments.status', 'accepted')
+            ->whereNotNull('observer_assignments.election_schedule_id')
+            ->whereExists(function ($query) use ($observer, $tenantScope) {
+                $query->selectRaw('1')
+                    ->from('election_schedules as s')
+                    ->whereColumn('s.id', 'observer_assignments.election_schedule_id')
+                    ->whereIn('s.status', ['scheduled', 'active'])
+                    ->where(function ($time) {
+                        $time->where('s.ends_at', '>=', now())
+                            ->orWhere(function ($fallback) {
+                                $fallback->whereNull('s.ends_at')->where('s.starts_at', '>=', now());
+                            });
+                    })
+                    ->where(function ($state) use ($observer, $tenantScope) {
+                        $state->where('s.state_id', $observer->state_id);
+                        if ($tenantScope === 'national') {
+                            $state->orWhereNull('s.state_id');
+                        }
+                    });
+            })
+            ->orderBy('observer_assignments.election_date')
+            ->first();
+    }
+
+    /**
      * @param  list<UploadedFile>  $photos
      */
     public function submit(User $observer, array $data, array $photos): PollingUnitSubmission
     {
         $distance = null;
 
-        $tenantId = $observer->tenant_id
-            ?? ($observer->state_id ? DB::table('tenants')->where('state_id', $observer->state_id)->value('id') : null)
-            ?? DB::table('tenants')->value('id')
-            ?? 1;
+        if ($observer->tenant_id === null || $observer->state_id === null || $observer->status !== 'active') {
+            throw ValidationException::withMessages([
+                'polling_unit_id' => ['An active observer in a registered state tenant is required.'],
+            ]);
+        }
+        $tenantId = (int) $observer->tenant_id;
+
+        $activeAssignment = null;
 
         if ($data['submission_type'] === PollingUnitSubmission::TYPE_COORDINATES) {
             $pollingUnit = PollingUnit::with('ward.lga')->findOrFail($data['polling_unit_id']);
             $this->assertInState($observer, $pollingUnit->ward?->lga?->state_id, 'polling_unit_id');
+
+            if ($observer->role_type === 'observer') {
+                $activeAssignment = $this->findActiveAcceptedAssignment($observer, $pollingUnit->id);
+
+                if (!$activeAssignment) {
+                    throw ValidationException::withMessages([
+                        'polling_unit_id' => ['You must have an accepted assignment tied to an active election schedule for this polling unit.'],
+                    ]);
+                }
+            } elseif (!$observer->can('polling-units.review')) {
+                throw ValidationException::withMessages(['polling_unit_id' => ['Only reviewers can submit outside an observer assignment.']]);
+            }
 
             if ($pollingUnit->latitude !== null && $pollingUnit->longitude !== null) {
                 $distance = $this->haversineMeters(
@@ -63,6 +115,11 @@ class PollingUnitSubmissionService
                 throw new ConflictHttpException('You already have a pending submission for this polling unit.');
             }
         } else {
+            if ($observer->role_type === 'observer') {
+                throw ValidationException::withMessages([
+                    'submission_type' => ['Observers may verify only an existing polling unit assigned for a registered election.'],
+                ]);
+            }
             $ward = Ward::with('lga')->findOrFail($data['ward_id']);
             $this->assertInState($observer, $ward->lga?->state_id, 'ward_id');
 
@@ -83,11 +140,16 @@ class PollingUnitSubmissionService
         $storedPaths = [];
 
         try {
-            return DB::transaction(function () use ($observer, $tenantId, $data, $distance, $photos, &$storedPaths) {
+            return DB::transaction(function () use ($observer, $tenantId, $data, $distance, $photos, &$storedPaths, $activeAssignment) {
+                $assignment = $data['submission_type'] === PollingUnitSubmission::TYPE_COORDINATES
+                    ? ($activeAssignment ?? $this->findActiveAcceptedAssignment($observer, (int) $data['polling_unit_id']))
+                    : null;
                 $submission = PollingUnitSubmission::create([
                     'uuid'                     => (string) Str::uuid(),
                     'tenant_id'                => $tenantId,
                     'submitted_by'             => $observer->id,
+                    'assignment_id'            => $assignment?->id,
+                    'election_schedule_id'     => $assignment?->election_schedule_id,
                     'submission_type'          => $data['submission_type'],
                     'polling_unit_id'          => $data['polling_unit_id'] ?? null,
                     'ward_id'                  => $data['ward_id'] ?? null,
@@ -113,6 +175,8 @@ class PollingUnitSubmissionService
                     ]);
                 }
 
+                $this->notifyReviewers($submission, $observer);
+
                 return $submission->load('photos');
             });
         } catch (\Throwable $e) {
@@ -136,11 +200,12 @@ class PollingUnitSubmissionService
 
     /**
      * @param  string|null  $puCode  Required when approving a new_polling_unit submission.
-     * @param  string|null  $name    Optional override of the observer's proposed name.
+     * @param  string|null  $name    Optional override of the polling unit / proposed name.
+     * @param  string|null  $reviewNote Optional verification or override note from the reviewer.
      */
-    public function approve(PollingUnitSubmission $submission, User $reviewer, ?string $puCode, ?string $name): PollingUnitSubmission
+    public function approve(PollingUnitSubmission $submission, User $reviewer, ?string $puCode, ?string $name, ?string $reviewNote = null): PollingUnitSubmission
     {
-        return DB::transaction(function () use ($submission, $reviewer, $puCode, $name) {
+        return DB::transaction(function () use ($submission, $reviewer, $puCode, $name, $reviewNote) {
             $locked = PollingUnitSubmission::query()->lockForUpdate()->findOrFail($submission->id);
             $this->assertPending($locked);
 
@@ -155,6 +220,9 @@ class PollingUnitSubmissionService
                     'registered_at' => now(),
                     'registered_by' => $reviewer->id,
                 ];
+                if ($name !== null && trim($name) !== '') {
+                    $puUpdates['name'] = trim($name);
+                }
                 if ($photoPath) {
                     $puUpdates['image_path'] = $photoPath;
                 }
@@ -175,7 +243,7 @@ class PollingUnitSubmissionService
                 $created = PollingUnit::create([
                     'ward_id'       => $locked->ward_id,
                     'pu_code'       => $puCode,
-                    'name'          => $name ?? $locked->proposed_name,
+                    'name'          => ($name !== null && trim($name) !== '') ? trim($name) : $locked->proposed_name,
                     'latitude'      => $locked->latitude,
                     'longitude'     => $locked->longitude,
                     'image_path'    => $photoPath,
@@ -190,6 +258,9 @@ class PollingUnitSubmissionService
             $locked->status = PollingUnitSubmission::STATUS_APPROVED;
             $locked->reviewed_by = $reviewer->id;
             $locked->reviewed_at = now();
+            if ($reviewNote !== null && trim($reviewNote) !== '') {
+                $locked->review_note = trim($reviewNote);
+            }
             $locked->save();
 
             $this->notifySubmitter($locked, $reviewer, 'approved', $name ?? $locked->proposed_name);
@@ -238,6 +309,41 @@ class PollingUnitSubmissionService
         );
     }
 
+    private function notifyReviewers(PollingUnitSubmission $submission, User $observer): void
+    {
+        $lgaId = $submission->polling_unit_id !== null
+            ? PollingUnit::query()->whereKey($submission->polling_unit_id)->with('ward')->first()?->ward?->lga_id
+            : Ward::query()->whereKey($submission->ward_id)->value('lga_id');
+
+        $reviewers = User::query()
+            ->where('tenant_id', $observer->tenant_id)
+            ->where('state_id', $observer->state_id)
+            ->where('status', 'active')
+            ->where(function ($roles) use ($lgaId, $observer) {
+                $roles->where('role_type', 'state_master_admin');
+                if ($lgaId !== null) {
+                    $roles->orWhere(function ($admins) use ($lgaId, $observer) {
+                        $admins->where('role_type', 'state_admin')->whereHas('adminLgaAssignments', function ($assignment) use ($lgaId, $observer) {
+                            $assignment->where('tenant_id', $observer->tenant_id)
+                                ->where('lga_id', $lgaId)
+                                ->where('is_active', true);
+                        });
+                    });
+                }
+            })
+            ->get();
+
+        foreach ($reviewers as $reviewer) {
+            app(InboxService::class)->notify(
+                $reviewer,
+                'Polling unit location awaiting review',
+                "{$observer->name} submitted polling unit location evidence for review.",
+                ['type' => 'polling_unit_verification', 'submission_id' => $submission->id, 'polling_unit_id' => $submission->polling_unit_id],
+                'high'
+            );
+        }
+    }
+
     private function assertPending(PollingUnitSubmission $submission): void
     {
         if ($submission->status !== PollingUnitSubmission::STATUS_PENDING) {
@@ -247,8 +353,12 @@ class PollingUnitSubmissionService
 
     private function assertInState(User $observer, ?int $stateId, string $field): void
     {
-        // Platform superadmins and reviewers can test/submit for any state
-        if ($observer->can('polling-units.review') || in_array($observer->role_type, ['cybernet_superadmin', 'national_master_admin']) || $observer->state_id === null) {
+        // Platform identities have no operational geography without an audited support grant.
+        if ($observer->role_type === 'cybernet_superadmin' || $observer->role_type === 'national_master_admin' || $observer->state_id === null) {
+            throw ValidationException::withMessages([$field => ['A state-scoped account is required for this operation.']]);
+        }
+
+        if ($observer->can('polling-units.review') && in_array($observer->role_type, ['state_admin', 'state_master_admin'], true)) {
             return;
         }
 

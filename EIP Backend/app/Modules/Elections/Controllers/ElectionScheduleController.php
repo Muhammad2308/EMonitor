@@ -14,32 +14,122 @@ class ElectionScheduleController extends Controller
      */
     public function upcoming(Request $request)
     {
-        $stateId = $request->user()->state_id;
+        $user = $request->user();
+        $stateId = $user->state_id;
+        $statuses = $request->boolean('assignable')
+            ? ['scheduled', 'active']
+            : ['scheduled', 'active', 'postponed'];
 
-        $rows = DB::table('election_schedules as s')
+        if ($user->tenant_id !== null) {
+            $tenant = DB::table('tenants')->where('id', $user->tenant_id)->first();
+            if (! $tenant || ! in_array($tenant->status, ['active', 'pending_payment'], true)) {
+                return response()->json(['data' => []]);
+            }
+
+            if ($stateId === null) {
+                if (($tenant->scope ?? null) !== 'national') {
+                    return response()->json(['data' => []]);
+                }
+            } else {
+                $coversState = (int) $tenant->state_id === (int) $stateId
+                    || ($tenant->scope ?? null) === 'national'
+                    || (\Illuminate\Support\Facades\Schema::hasTable('tenant_states')
+                        && DB::table('tenant_states')
+                            ->where('tenant_id', $tenant->id)
+                            ->where('state_id', $stateId)
+                            ->exists());
+
+                if (! $coversState) {
+                    return response()->json(['data' => []]);
+                }
+            }
+
+            $allowedTypes = \Illuminate\Support\Facades\Schema::hasTable('tenant_election_types')
+                ? DB::table('tenant_election_types')->where('tenant_id', $tenant->id)->pluck('election_type')->all()
+                : [];
+        } else {
+            $tenant = null;
+            $allowedTypes = [];
+        }
+
+        $query = DB::table('election_schedules as s')
             ->join('elections as e', 'e.id', '=', 's.election_id')
             ->leftJoin('states as st', 'st.id', '=', 's.state_id')
-            ->where('s.starts_at', '>=', now())
-            ->whereIn('s.status', ['scheduled', 'active', 'postponed'])
-            ->where(function ($q) use ($stateId) {
-                $q->whereNull('s.state_id');
-                if ($stateId !== null) {
-                    $q->orWhere('s.state_id', $stateId);
-                }
+            ->where(function ($q) {
+                $q->where('s.ends_at', '>=', now())
+                    ->orWhere(function ($fallback) {
+                        $fallback->whereNull('s.ends_at')->where('s.starts_at', '>=', now());
+                    });
             })
-            ->orderBy('s.starts_at')
-            ->limit(20)
-            ->get([
+            ->whereIn('s.status', $statuses)
+            ->where(function ($q) use ($stateId, $tenant, $user) {
+                if ($stateId === null) {
+                    $q->whereNull('s.state_id');
+                    return;
+                }
+
+                $q->where('s.state_id', $stateId);
+
+                if ($user->tenant_id === null || ($tenant && ($tenant->scope ?? null) === 'national')) {
+                    $q->orWhereNull('s.state_id');
+                }
+            });
+
+        if (count($allowedTypes) > 0) {
+            $query->whereIn('e.type', $allowedTypes);
+        }
+
+        if ($user->tenant_id !== null && $stateId !== null) {
+            $query->leftJoin('contestant_registrations as cr', function ($join) use ($user, $stateId) {
+                $join->on('cr.election_schedule_id', '=', 's.id')
+                    ->where('cr.tenant_id', '=', $user->tenant_id)
+                    ->where('cr.state_id', '=', $stateId)
+                    ->where('cr.status', '=', 'active')
+                    ->where('cr.payment_status', '=', 'confirmed');
+            });
+            $select = [
                 's.id',
+                's.state_id',
                 's.title',
                 's.starts_at',
+                's.ends_at',
                 's.accreditation_starts_at',
                 's.status',
                 'e.name as election_name',
                 'e.type as election_type',
                 'e.scope',
                 'st.name as state_name',
-            ]);
+                'cr.id as contestant_registration_id',
+            ];
+        } else {
+            $select = [
+                's.id',
+                's.state_id',
+                's.title',
+                's.starts_at',
+                's.ends_at',
+                's.accreditation_starts_at',
+                's.status',
+                'e.name as election_name',
+                'e.type as election_type',
+                'e.scope',
+                'st.name as state_name',
+            ];
+        }
+
+        $rows = $query
+            ->orderBy('s.starts_at')
+            ->limit(20)
+            ->get($select);
+
+        if ($user->tenant_id !== null) {
+            $rows->each(function ($row) use ($user) {
+                $row->contestant_registration_id = DB::table('contestant_registrations')
+                    ->where('tenant_id', $user->tenant_id)->where('state_id', $user->state_id)
+                    ->where('election_schedule_id', $row->id)->where('status', 'active')
+                    ->where('payment_status', 'confirmed')->value('id');
+            });
+        }
 
         return response()->json(['data' => $rows]);
     }

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { Bell, CheckCheck, Circle } from 'lucide-react';
+import { Bell, CheckCheck, ChevronRight, Circle } from 'lucide-react';
 import { getRelativeTime } from '../../utils/formatting';
 import { observerAPI, type InboxItem } from './api';
 import { getNotificationRoute } from './observerPreferences';
@@ -131,7 +131,7 @@ export const InboxPanel: React.FC = () => {
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300 sm:text-sm">{item.body}</p>
                 </div>
-                <span className="observer-inbox-arrow" aria-hidden="true">›</span>
+                <ChevronRight className="shrink-0 text-slate-400 dark:text-slate-600" size={16} aria-hidden="true" />
               </button>
             </li>
           );

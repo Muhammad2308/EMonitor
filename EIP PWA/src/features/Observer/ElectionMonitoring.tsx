@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ArrowLeft, Camera, CheckCircle2, CircleStop, LoaderCircle, MapPin, Mic, Radio, ShieldAlert, Video } from 'lucide-react';
+import { AlertTriangle, Camera, CircleStop, Clock3, LoaderCircle, MapPin, Mic, Video, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import api from '../../api';
 import { useMyAssignment } from '../Assignments/useMyAssignment';
+import { ObserverLayout } from '../../components/Observer/ObserverLayout';
+import { syncManager } from '../../api/SyncManager';
+import { db, type Incident } from '../../storage/db';
+import { useAuthStore } from '../../store/useAuthStore';
 
 type MediaType = 'image' | 'audio' | 'video';
 type Attachment = { type: MediaType; file: File };
@@ -28,7 +32,15 @@ function extensionFor(mimeType: string, type: 'audio' | 'video'): string {
   return type === 'audio' ? 'wav' : 'mp4';
 }
 
+function formatElapsedTime(totalSeconds: number): string {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return [hours, minutes, seconds].map((value) => String(value).padStart(2, '0')).join(':');
+}
+
 export const ElectionMonitoring: React.FC = () => {
+  const user = useAuthStore((state) => state.user);
   const { assignment, isLoading } = useMyAssignment();
   const [monitoring, setMonitoring] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
@@ -46,7 +58,9 @@ export const ElectionMonitoring: React.FC = () => {
   const [uploaded, setUploaded] = useState<string[]>([]);
   const [recordingType, setRecordingType] = useState<'audio' | 'video' | null>(null);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [monitoringSeconds, setMonitoringSeconds] = useState(0);
   const [mediaError, setMediaError] = useState('');
+  const monitoringStartedAt = useRef<number | null>(null);
   const watchId = useRef<number | null>(null);
   const lastLocationSentAt = useRef(0);
   const postingLocation = useRef(false);
@@ -54,6 +68,10 @@ export const ElectionMonitoring: React.FC = () => {
   const mediaStream = useRef<MediaStream | null>(null);
   const recordingParts = useRef<Blob[]>([]);
   const recordingTimer = useRef<number | null>(null);
+  const canStart = assignment?.status === 'accepted'
+    && assignment.polling_unit.is_registered === true
+    && assignment.polling_unit.latitude !== null
+    && assignment.polling_unit.longitude !== null;
 
   const categories = useQuery({
     queryKey: ['incident-categories'],
@@ -125,11 +143,100 @@ export const ElectionMonitoring: React.FC = () => {
     };
   }, [monitoring, sendLocation]);
 
+  useEffect(() => {
+    if (!monitoring || monitoringStartedAt.current === null) return undefined;
+    const startedAt = monitoringStartedAt.current;
+    const updateElapsedTime = () => setMonitoringSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    const timer = window.setInterval(updateElapsedTime, 1_000);
+    return () => window.clearInterval(timer);
+  }, [monitoring]);
+
+  const recordingStopped = useRef(false);
+  const stopFallbackTimer = useRef<number | null>(null);
+
   useEffect(() => () => {
     if (recordingTimer.current !== null) window.clearInterval(recordingTimer.current);
-    recorder.current?.stop();
+    if (stopFallbackTimer.current !== null) window.clearTimeout(stopFallbackTimer.current);
+    if (recorder.current && recorder.current.state !== 'inactive') {
+      try {
+        recorder.current.stop();
+      } catch {
+        // Ignore cleanup stop errors on unmount
+      }
+    }
     mediaStream.current?.getTracks().forEach((track) => track.stop());
   }, []);
+
+  const finalizeRecording = (type: 'audio' | 'video', mimeHint: string) => {
+    if (recordingStopped.current) return;
+    recordingStopped.current = true;
+    if (recordingTimer.current !== null) {
+      window.clearInterval(recordingTimer.current);
+      recordingTimer.current = null;
+    }
+    if (stopFallbackTimer.current !== null) {
+      window.clearTimeout(stopFallbackTimer.current);
+      stopFallbackTimer.current = null;
+    }
+
+    const fallbackMime = type === 'audio' ? 'audio/webm' : 'video/webm';
+    const blob = new Blob(recordingParts.current, { type: mimeHint || fallbackMime });
+    mediaStream.current?.getTracks().forEach((track) => track.stop());
+    mediaStream.current = null;
+    recorder.current = null;
+    setRecordingType(null);
+    setRecordingSeconds(0);
+
+    if (blob.size === 0) {
+      setMediaError('No recording data was captured. Try recording for at least 1 second and check permissions.');
+      return;
+    }
+    if (blob.size > MAX_MEDIA_BYTES) {
+      setMediaError('This recording is over 20 MB. Record a shorter clip and try again.');
+      return;
+    }
+    const file = new File([blob], `observer-${type}-${Date.now()}.${extensionFor(blob.type, type)}`, { type: blob.type });
+    setAttachments((existing) => [...existing.filter((item) => item.type !== type), { type, file }]);
+  };
+
+  const stopRecording = () => {
+    if (recordingTimer.current !== null) {
+      window.clearInterval(recordingTimer.current);
+      recordingTimer.current = null;
+    }
+    const activeRecorder = recorder.current;
+    const activeType = recordingType;
+    if (!activeRecorder) {
+      mediaStream.current?.getTracks().forEach((track) => track.stop());
+      mediaStream.current = null;
+      setRecordingType(null);
+      setRecordingSeconds(0);
+      return;
+    }
+    const mimeHint = activeRecorder.mimeType || (activeType === 'audio' ? 'audio/webm' : 'video/webm');
+    try {
+      if (activeRecorder.state === 'recording' && typeof activeRecorder.requestData === 'function') {
+        activeRecorder.requestData();
+      }
+      if (activeRecorder.state !== 'inactive') {
+        activeRecorder.stop();
+      } else if (activeType) {
+        finalizeRecording(activeType, mimeHint);
+        return;
+      }
+    } catch {
+      if (activeType) {
+        finalizeRecording(activeType, mimeHint);
+        return;
+      }
+    }
+    if (activeType) {
+      if (stopFallbackTimer.current !== null) window.clearTimeout(stopFallbackTimer.current);
+      stopFallbackTimer.current = window.setTimeout(() => {
+        finalizeRecording(activeType, mimeHint);
+      }, 1_500);
+    }
+  };
 
   const startRecording = async (type: 'audio' | 'video') => {
     setMediaError('');
@@ -145,37 +252,28 @@ export const ElectionMonitoring: React.FC = () => {
       mediaStream.current = stream;
       const candidates = type === 'audio'
         ? ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus']
-        : ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'];
+        : ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
       const mimeType = candidates.find((candidate) => MediaRecorder.isTypeSupported(candidate));
       const activeRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       recordingParts.current = [];
+      recordingStopped.current = false;
       activeRecorder.ondataavailable = (event) => {
         if (event.data.size > 0) recordingParts.current.push(event.data);
       };
-      activeRecorder.onerror = () => setMediaError('Recording failed. Check microphone/camera permissions and try again.');
+      activeRecorder.onerror = () => {
+        setMediaError('Recording failed. Check microphone/camera permissions and try again.');
+        finalizeRecording(type, activeRecorder.mimeType);
+      };
       activeRecorder.onstop = () => {
-        if (recordingTimer.current !== null) window.clearInterval(recordingTimer.current);
-        recordingTimer.current = null;
-        const blob = new Blob(recordingParts.current, { type: activeRecorder.mimeType || (type === 'audio' ? 'audio/webm' : 'video/webm') });
-        mediaStream.current?.getTracks().forEach((track) => track.stop());
-        mediaStream.current = null;
-        recorder.current = null;
-        setRecordingType(null);
-        setRecordingSeconds(0);
-        if (blob.size > MAX_MEDIA_BYTES) {
-          setMediaError('This recording is over 20 MB. Record a shorter clip and try again.');
-          return;
-        }
-        const file = new File([blob], `observer-${type}-${Date.now()}.${extensionFor(blob.type, type)}`, { type: blob.type });
-        setAttachments((existing) => [...existing.filter((item) => item.type !== type), { type, file }]);
+        finalizeRecording(type, activeRecorder.mimeType);
       };
       recorder.current = activeRecorder;
-      activeRecorder.start();
+      activeRecorder.start(1_000);
       setRecordingType(type);
       setRecordingSeconds(0);
       recordingTimer.current = window.setInterval(() => {
         setRecordingSeconds((seconds) => {
-          if (seconds + 1 >= MAX_RECORDING_SECONDS) recorder.current?.stop();
+          if (seconds + 1 >= MAX_RECORDING_SECONDS) stopRecording();
           return seconds + 1;
         });
       }, 1_000);
@@ -183,6 +281,9 @@ export const ElectionMonitoring: React.FC = () => {
       setMediaError(errorMessage(recordError));
       mediaStream.current?.getTracks().forEach((track) => track.stop());
       mediaStream.current = null;
+      recorder.current = null;
+      setRecordingType(null);
+      setRecordingSeconds(0);
     }
   };
 
@@ -215,11 +316,48 @@ export const ElectionMonitoring: React.FC = () => {
   };
 
   const submitIncident = async () => {
-    if (!assignment || !selectedCategory || !point || !online || submitting) return;
+    if (!assignment || !user || assignment.status !== 'accepted' || !assignment.polling_unit.is_registered || !selectedCategory || !point || submitting) return;
     setSubmitting(true);
     setError('');
     setNotice('');
     try {
+      if (!online) {
+        const id = crypto.randomUUID();
+        const incident: Incident = {
+          id,
+          user_id: user.id,
+          election_schedule_id: assignment.election_schedule_id,
+          polling_unit_id: assignment.polling_unit_id,
+          category_id: Number(selectedCategory),
+          severity,
+          description: description.trim(),
+          incident_time: new Date().toISOString(),
+          latitude: point.latitude,
+          longitude: point.longitude,
+          location_accuracy_m: point.accuracy,
+          sync_status: 'pending',
+          created_at: new Date().toISOString(),
+        };
+        await db.incidents.add(incident);
+        const incidentPayload: Record<string, unknown> = { ...incident };
+        await syncManager.queueAction('CREATE_INCIDENT', incidentPayload, 20);
+        for (const attachment of attachments) {
+          await syncManager.queueAction('UPLOAD_MEDIA', {
+            incident_id: id,
+            type: attachment.type,
+            file: attachment.file,
+          }, 30, id);
+        }
+        setNotice(`Incident saved on this device. It has not been sent to your State Admin yet. Reference: ${id}`);
+        setIncidentId('');
+        setUploaded([]);
+        setAttachments([]);
+        setDescription('');
+        setSelectedCategory('');
+        setSeverity('medium');
+        return;
+      }
+
       let id = incidentId;
       if (!id) {
         const response = await api.post<{ incident: { id: string } }>('/incidents/report', {
@@ -230,6 +368,8 @@ export const ElectionMonitoring: React.FC = () => {
           incident_time: new Date().toISOString(),
           latitude: point.latitude,
           longitude: point.longitude,
+          location_accuracy_m: point.accuracy,
+          captured_at: point.capturedAt,
         });
         id = response.incident.id;
         setIncidentId(id);
@@ -245,6 +385,7 @@ export const ElectionMonitoring: React.FC = () => {
       setAttachments([]);
       setDescription('');
       setSelectedCategory('');
+      setSeverity('medium');
     } catch (submitError) {
       setError(errorMessage(submitError));
     } finally {
@@ -260,78 +401,70 @@ export const ElectionMonitoring: React.FC = () => {
   const toggleMonitoring = () => {
     setLocationError('');
     if (!monitoring) {
+      if (!canStart) {
+        setLocationError('Accept this assignment and wait for polling-unit location approval before starting a field session.');
+        return;
+      }
       if (!navigator.geolocation) {
         setLocationError('This browser does not provide geolocation.');
         setLocationMessage('Location is unavailable.');
         return;
       }
       lastLocationSentAt.current = 0;
+      monitoringStartedAt.current = Date.now();
+      setMonitoringSeconds(0);
       setLocationMessage('Requesting a high-accuracy GPS fix…');
     } else {
+      stopRecording();
+      monitoringStartedAt.current = null;
+      setMonitoringSeconds(0);
       setLocationMessage('Location sharing is off.');
     }
     setMonitoring((active) => !active);
   };
 
   if (isLoading) {
-    return <div className="min-h-screen bg-slate-950 p-6 text-slate-300">Loading your polling-unit assignment…</div>;
+    return (
+      <ObserverLayout title="Live field session" subtitle="OBSERVER OPERATIONS" backTo="/dashboard">
+        <div className="min-h-[50vh] p-6 text-slate-500">Loading your polling-unit assignment…</div>
+      </ObserverLayout>
+    );
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 px-4 py-6 text-slate-100 sm:px-8">
+    <ObserverLayout title="Live field session" subtitle="OBSERVER OPERATIONS" backTo="/dashboard">
       <div className="mx-auto max-w-5xl space-y-6">
-        <Link to="/assignment" className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-white">
-          <ArrowLeft size={16} /> My polling unit
-        </Link>
-
-        <header className="rounded-3xl border border-blue-400/20 bg-gradient-to-br from-blue-950 via-slate-900 to-slate-900 p-6 sm:p-8">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-amber-300/30 bg-amber-300/10 px-3 py-1 text-xs font-bold uppercase tracking-wider text-amber-200">
-                <ShieldAlert size={14} /> Presentation simulation
-              </div>
-              <h1 className="text-3xl font-black tracking-tight sm:text-4xl">Election-day observation</h1>
-              <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
-                A sample election session for demonstration. The sample turnout figures below are illustrative only;
-                reports, uploaded evidence, and any shared GPS location are real and visible to your state admin.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-4 py-2 text-sm text-emerald-200">
-              <Radio size={16} className="animate-pulse" />
-              Sample election in progress
-            </div>
-          </div>
-          <div className="mt-6 grid gap-3 sm:grid-cols-3">
-            <SimulationCard label="Election" value="Sample General Election" />
-            <SimulationCard label="Assigned polling unit" value={assignment?.polling_unit.name ?? 'No polling unit assigned'} />
-            <SimulationCard label="Illustrative accredited voters" value="48 · sample only" />
-          </div>
-        </header>
-
-        {!assignment && (
-          <div role="alert" className="rounded-xl border border-amber-500/30 bg-amber-950/30 p-4 text-amber-200">
-            No active polling-unit assignment was found. Ask your state coordinator to assign you before starting.
+        {!canStart && (
+          <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-950/30 p-4 text-amber-200">
+            {!assignment
+              ? 'No polling-unit assignment is available. Contact your State Admin.'
+              : assignment.status !== 'accepted'
+                ? 'Accept your assignment before starting a field session.'
+                : 'This field session unlocks after State Admin approval of your polling-unit location.'}
+            <Link to={!assignment || assignment.status !== 'accepted' ? '/observer/elections' : '/register-polling-unit'} className="ml-1 font-bold underline underline-offset-2">
+              {!assignment || assignment.status !== 'accepted' ? 'Review assignments' : 'Submit location evidence'}
+            </Link>
           </div>
         )}
 
-        <section className="grid gap-4 lg:grid-cols-[1fr_1.3fr]">
+        <section className="grid gap-4">
           <article className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6">
             <div className="flex items-start gap-3">
               <span className="rounded-xl bg-blue-500/15 p-3 text-blue-300"><MapPin size={20} /></span>
               <div>
                 <h2 className="text-lg font-bold">Observer live location</h2>
                 <p className="mt-1 text-sm leading-5 text-slate-400">
-                  Your device GPS is shared with authorized admins while monitoring is active. No polling-unit coordinates are substituted.
+                  Start a field session to share your device GPS and open the incident reporting panel. Your assigned polling-unit coordinates are never substituted for your live location.
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={toggleMonitoring}
-              disabled={!assignment}
+              disabled={!canStart}
               className={`mt-5 w-full rounded-xl px-4 py-3 font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${monitoring ? 'bg-slate-700 hover:bg-slate-600' : 'bg-blue-600 hover:bg-blue-500'}`}
             >
-              {monitoring ? 'Stop sharing location' : 'Start monitoring & share GPS'}
+              {monitoring ? 'Stop monitoring & sharing GPS' : 'Start monitoring & report incidents'}
             </button>
             <p className={`mt-3 text-sm ${locationError ? 'text-rose-300' : 'text-slate-400'}`} role={locationError ? 'alert' : undefined}>
               {locationError || locationMessage}
@@ -341,33 +474,47 @@ export const ElectionMonitoring: React.FC = () => {
                 {point.latitude.toFixed(6)}, {point.longitude.toFixed(6)} · ±{Math.round(point.accuracy)} m
               </p>
             )}
-            {!online && <p className="mt-3 text-sm text-amber-300">Offline — live GPS and incident delivery require an internet connection.</p>}
-          </article>
-
-          <article className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6">
-            <div className="flex items-start gap-3">
-              <span className="rounded-xl bg-emerald-500/15 p-3 text-emerald-300"><CheckCircle2 size={20} /></span>
-              <div>
-                <h2 className="text-lg font-bold">Observation checklist</h2>
-                <p className="mt-1 text-sm text-slate-400">Illustrative progress for the sample election; not actual vote data.</p>
-              </div>
-            </div>
-            <div className="mt-5 space-y-3">
-              <ChecklistItem label="Polling unit opened" value="08:00 · sample" />
-              <ChecklistItem label="Accreditation observed" value="48 voters · sample" />
-              <ChecklistItem label="Ballot counting" value="Awaiting sample update" />
-            </div>
+            {!online && <p className="mt-3 text-sm text-amber-300">Offline — live GPS sharing is paused. Incidents and attached evidence will be queued on this device and sent when the connection returns.</p>}
           </article>
         </section>
 
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6">
-          <div className="mb-5">
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-rose-300">Real incident reporting</p>
-            <h2 className="mt-1 text-xl font-bold">Report an incident</h2>
-            <p className="mt-1 text-sm text-slate-400">Reports are sent to the backend immediately and appear in the admin incident feed.</p>
-          </div>
+        {monitoring && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-sm sm:p-6">
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="incident-session-title"
+              className="flex max-h-[95vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl"
+            >
+              <header className="flex items-start justify-between gap-4 border-b border-slate-800 px-5 py-4 sm:px-6">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.18em] text-rose-300">Live field session</p>
+                  <h2 id="incident-session-title" className="mt-1 text-xl font-bold text-white">Report an incident</h2>
+                  <p className="mt-1 text-sm text-slate-400">
+                    {assignment?.polling_unit.name ?? 'Assigned polling unit'} · {assignment?.polling_unit.pu_code ?? ''}
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-2">
+                  <span className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-950/40 px-3 py-1.5 font-mono text-sm font-bold text-emerald-200" aria-live="off">
+                    <Clock3 size={15} /> {formatElapsedTime(monitoringSeconds)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleMonitoring}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white"
+                    aria-label="Stop monitoring and close incident reporting"
+                  >
+                    <X size={15} /> Stop session
+                  </button>
+                </div>
+              </header>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+              <div className="overflow-y-auto p-5 sm:p-6">
+                <p className={`mb-4 rounded-xl border p-3 text-sm ${locationError ? 'border-rose-500/30 bg-rose-950/30 text-rose-200' : 'border-slate-700 bg-slate-950/50 text-slate-300'}`} role={locationError ? 'alert' : 'status'}>
+                  {locationError || locationMessage}
+                  {point && <span className="mt-1 block font-mono text-xs">GPS: {point.latitude.toFixed(6)}, {point.longitude.toFixed(6)} · ±{Math.round(point.accuracy)} m</span>}
+                </p>
+                <form onSubmit={handleSubmit} className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="space-y-2 text-sm font-medium text-slate-300">
                 Incident category
@@ -392,19 +539,20 @@ export const ElectionMonitoring: React.FC = () => {
             <div>
               <p className="mb-3 text-sm font-semibold text-slate-300">Evidence · optional · maximum 20 MB each</p>
               <div className="grid gap-3 sm:grid-cols-3">
-                <button type="button" onClick={() => void startRecording('audio')} disabled={!!recordingType} className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 px-4 py-3 text-sm font-semibold hover:border-blue-400 disabled:opacity-50">
-                  <Mic size={17} /> {recordingType === 'audio' ? `Recording ${recordingSeconds}s…` : 'Record voice'}
+                <button type="button" onClick={() => recordingType === 'audio' ? stopRecording() : void startRecording('audio')} disabled={!!recordingType && recordingType !== 'audio'} className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 px-4 py-3 text-sm font-semibold hover:border-blue-400 disabled:opacity-50">
+                  {recordingType === 'audio' ? <CircleStop size={17} /> : <Mic size={17} />}
+                  {recordingType === 'audio' ? `Stop voice recording (${recordingSeconds}s)` : 'Record voice'}
                 </button>
-                <button type="button" onClick={() => void startRecording('video')} disabled={!!recordingType} className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 px-4 py-3 text-sm font-semibold hover:border-blue-400 disabled:opacity-50">
+                <button type="button" onClick={() => recordingType === 'video' ? stopRecording() : void startRecording('video')} disabled={!!recordingType && recordingType !== 'video'} className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 px-4 py-3 text-sm font-semibold hover:border-blue-400 disabled:opacity-50">
                   {recordingType === 'video' ? <CircleStop size={17} /> : <Video size={17} />}
-                  {recordingType === 'video' ? `Recording ${recordingSeconds}s…` : 'Record short video'}
+                  {recordingType === 'video' ? `Stop video recording (${recordingSeconds}s)` : 'Record short video'}
                 </button>
                 <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-700 px-4 py-3 text-sm font-semibold hover:border-blue-400">
                   <Camera size={17} /> Upload image
                   <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => { attachImage(event.target.files?.[0]); event.target.value = ''; }} />
                 </label>
               </div>
-              {recordingType && <button type="button" onClick={() => recorder.current?.stop()} className="mt-3 rounded-lg bg-rose-600 px-3 py-2 text-sm font-bold">Stop recording</button>}
+              {recordingType && <button type="button" onClick={stopRecording} className="mt-3 rounded-lg bg-rose-600 px-3 py-2 text-sm font-bold">Stop recording</button>}
               {mediaError && <p role="alert" className="mt-3 text-sm text-rose-300">{mediaError}</p>}
               {attachments.length > 0 && (
                 <ul className="mt-3 space-y-2">
@@ -425,30 +573,19 @@ export const ElectionMonitoring: React.FC = () => {
                 Retry evidence upload
               </button>
             )}
-            {!point && <p className="text-xs text-amber-200">Start monitoring and wait for a GPS fix before sending a report. Incidents include your actual device coordinates.</p>}
-            <button type="submit" disabled={!assignment || !point || !online || !selectedCategory || submitting || !!recordingType} className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 py-4 font-bold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-40">
+            {!point && <p className="text-xs text-amber-200">Wait for a GPS fix before sending a report. Incidents include your actual device coordinates.</p>}
+            <button type="submit" disabled={!assignment || assignment.status !== 'accepted' || !assignment.polling_unit.is_registered || !user || !point || !selectedCategory || submitting || !!recordingType} className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 py-4 font-bold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-40">
               {submitting ? <LoaderCircle size={18} className="animate-spin" /> : <AlertTriangle size={18} />}
-              {submitting ? 'Sending incident and evidence…' : incidentId ? 'Retry evidence upload' : 'Send incident to admin'}
+              {submitting ? 'Sending incident and evidence…' : incidentId ? 'Retry evidence upload' : 'Send incident and continue monitoring'}
             </button>
-          </form>
-        </section>
+                </form>
+              </div>
+            </section>
+          </div>
+        )}
       </div>
-    </main>
+    </ObserverLayout>
   );
 };
-
-const SimulationCard: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <div className="rounded-xl border border-white/5 bg-slate-950/60 p-4">
-    <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</p>
-    <p className="mt-2 font-bold text-slate-100">{value}</p>
-  </div>
-);
-
-const ChecklistItem: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-950/70 px-4 py-3">
-    <span className="text-sm text-slate-300">{label}</span>
-    <span className="text-right text-xs font-semibold text-amber-200">{value}</span>
-  </div>
-);
 
 export default ElectionMonitoring;

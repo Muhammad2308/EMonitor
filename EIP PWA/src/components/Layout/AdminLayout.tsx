@@ -5,6 +5,7 @@ import MobileTopBar from './MobileTopBar';
 import MobileBottomNav from './MobileBottomNav';
 import { useTheme } from '../../hooks/useTheme';
 import { AdminIncidentNotifier } from '../../features/Admin/AdminIncidentNotifier';
+import { useAuthStore } from '../../store/useAuthStore';
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -34,9 +35,12 @@ const BackgroundOrbs: React.FC = () => (
 
 export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
   const { theme } = useTheme();
+  const user = useAuthStore((state) => state.user);
+  const role = user?.role ?? user?.role_type;
+  const isSuperAdmin = role === 'cybernet_superadmin';
   return (
     <>
-      <style>{`
+      {isSuperAdmin && <style>{`
           @keyframes eipOrbFloat1 {
               0%,100%{ transform:translate(0,0) scale(1); }
               33%    { transform:translate(3%,5%) scale(1.05); }
@@ -47,24 +51,27 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
               33%    { transform:translate(-4%,-3%) scale(1.07); }
               66%    { transform:translate(2%,4%) scale(0.95); }
           }
-      `}</style>
-      <div className={`admin-shell ${theme === 'dark' ? 'dark' : 'light'} flex h-screen relative overflow-hidden`}>
-        <BackgroundOrbs />
+      `}</style>}
+      <div className={`admin-shell ${isSuperAdmin ? '' : 'state-admin-shell'} ${theme === 'dark' ? 'dark' : 'light'} flex h-screen relative overflow-hidden`}>
+        {isSuperAdmin && <BackgroundOrbs />}
         <AdminIncidentNotifier />
         
         {/* Sidebar — desktop only */}
         <Sidebar />
 
         {/* Main Content Area */}
-        <div className="flex flex-1 flex-col overflow-hidden relative z-10">
+        <div className="flex flex-1 flex-col overflow-hidden relative">
           {/* Header — desktop only */}
           <Header />
           {/* Top bar — mobile/tablet only */}
           <MobileTopBar />
 
           {/* Main Content */}
-          <main className="flex-1 overflow-y-auto" style={{ padding: '32px 40px', paddingBottom: '96px' }}>
-            <div style={{ maxWidth: '1400px', margin: '0 auto' }}>
+          <main
+            className={`flex-1 overflow-y-auto ${isSuperAdmin ? '' : 'px-4 py-5 pb-24 sm:px-6 sm:py-7 sm:pb-24 lg:px-8 lg:py-8 lg:pb-8'}`}
+            style={isSuperAdmin ? { padding: '32px 40px', paddingBottom: '96px' } : undefined}
+          >
+            <div className={isSuperAdmin ? '' : 'mx-auto w-full max-w-7xl'}>
               {children}
             </div>
           </main>

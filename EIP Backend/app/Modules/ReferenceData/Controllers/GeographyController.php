@@ -32,7 +32,12 @@ class GeographyController extends Controller
         $user = $request->user();
         $query = Lga::query();
 
-        if ($user && in_array($user->role_type, ['state_master_admin', 'state_admin'], true)) {
+        if ($user?->role_type === 'state_admin' && $request->boolean('for_observer_assignment')) {
+            // A State Admin can appoint observers anywhere in their own state.
+            // This opt-in is used only by the observer creation form; other
+            // geography screens keep their normal assigned-LGA restrictions.
+            $query->where('state_id', $user->state_id);
+        } elseif ($user && in_array($user->role_type, ['state_master_admin', 'state_admin'], true)) {
             app(GeographicScope::class)->applyToLgas($query, $user);
         } elseif ($request->filled('state_id')) {
             $query->where('state_id', $request->integer('state_id'));
@@ -121,7 +126,9 @@ class GeographyController extends Controller
         $stateId = $request->input('state_id') ?: ($user && $user->state_id ? $user->state_id : null);
 
         $puQuery = PollingUnit::query();
-        if ($stateId) {
+        if ($user && in_array($user->role_type, ['state_master_admin', 'state_admin', 'observer'], true)) {
+            app(GeographicScope::class)->applyToPollingUnits($puQuery, $user);
+        } elseif ($stateId) {
             $puQuery->whereHas('ward.lga', fn ($q) => $q->where('state_id', $stateId));
         }
 
@@ -131,10 +138,19 @@ class GeographyController extends Controller
 
         $pendingSubmissions = 0;
         if ($user && $user->tenant_id) {
-            $pendingSubmissions = PollingUnitSubmission::query()
+            $subQuery = PollingUnitSubmission::query()
                 ->where('tenant_id', $user->tenant_id)
-                ->where('status', 'pending')
-                ->count();
+                ->where('status', 'pending');
+
+            if ($user->role_type === 'state_admin') {
+                $lgaIds = app(GeographicScope::class)->assignedLgaIds($user) ?? collect();
+                $subQuery->where(function ($sub) use ($lgaIds) {
+                    $sub->whereHas('pollingUnit.ward', fn ($q) => $q->whereIn('lga_id', $lgaIds))
+                        ->orWhereHas('ward', fn ($q) => $q->whereIn('lga_id', $lgaIds));
+                });
+            }
+
+            $pendingSubmissions = $subQuery->count();
         }
 
         return response()->json([
@@ -184,7 +200,8 @@ class GeographyController extends Controller
         if ($request->hasFile('image')) {
             $file = $request->file('image');
             $tenantId = $user->tenant_id ?? 0;
-            $path = $file->store("tenants/{$tenantId}/polling_units/{$pu->id}", 'private');
+            $disk = config('filesystems.disks.private') ? 'private' : 'local';
+            $path = $file->store("tenants/{$tenantId}/polling_units/{$pu->id}", $disk);
             $updates['image_path'] = $path;
         }
 
@@ -201,11 +218,16 @@ class GeographyController extends Controller
         $user = $request->user();
         $pu = PollingUnit::findOrFail($id);
 
-        if (!$pu->image_path || !Storage::disk('private')->exists($pu->image_path)) {
+        $disk = config('filesystems.disks.private') ? 'private' : 'local';
+        $activeDisk = ($pu->image_path && Storage::disk($disk)->exists($pu->image_path)) 
+            ? $disk 
+            : (($pu->image_path && Storage::disk('local')->exists($pu->image_path)) ? 'local' : null);
+
+        if (!$pu->image_path || !$activeDisk) {
             abort(404, 'Polling unit image not found.');
         }
 
-        $mime = Storage::disk('private')->mimeType($pu->image_path) ?? 'image/jpeg';
-        return Storage::disk('private')->response($pu->image_path, null, ['Content-Type' => $mime]);
+        $mime = Storage::disk($activeDisk)->mimeType($pu->image_path) ?? 'image/jpeg';
+        return Storage::disk($activeDisk)->response($pu->image_path, null, ['Content-Type' => $mime]);
     }
 }

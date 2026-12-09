@@ -1,4 +1,4 @@
-﻿@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 @import 'tailwindcss';
 
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
@@ -19,8 +19,8 @@
 :root[data-theme='light'] { color-scheme: light; }
 :root[data-theme='dark'] { color-scheme: dark; --primary:#060a14; --secondary:#142033; --text-main:#f8fafc; --text-muted:#94a3b8; }
 
-.theme-toggle { border:1px solid rgba(148,163,184,.35); background:rgba(255,255,255,.08); color:inherit; border-radius:9px; padding:8px 10px; display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:800; cursor:pointer; }
-.theme-toggle:hover { background:rgba(148,163,184,.2); }
+.theme-toggle { border:1px solid rgba(100,116,139,.35); background:rgba(100,116,139,.1); color:inherit; border-radius:9px; padding:8px 10px; display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:800; cursor:pointer; }
+.theme-toggle:hover { background:rgba(100,116,139,.2); }
 :root[data-theme='dark'] .field-shell,:root[data-theme='dark'] .report-shell { background:#07111f; color:#e7eef8; }
 :root[data-theme='dark'] .assignment-card,:root[data-theme='dark'] .action-card,:root[data-theme='dark'] .sync-card,:root[data-theme='dark'] .guide-card,:root[data-theme='dark'] .incident-form,:root[data-theme='dark'] .location-panel { background:#101d2e; border-color:#263c55; box-shadow:none; }
 :root[data-theme='dark'] .assignment-card { background:linear-gradient(135deg,#111f32,#0e2940); }
@@ -44,11 +44,14 @@
 .admin-shell.light .text-slate-500                        { color:#74859a !important; }
 .admin-shell.light .text-indigo-400                       { color:#4f5dab !important; }
 .admin-shell.light .text-emerald-400                      { color:#059669 !important; }
+.admin-shell.light button.text-white,
+.admin-shell.light a.text-white                         { color:#ffffff !important; }
 
 /* Sidebar & Header */
 .admin-shell.light aside,
 .admin-shell.light header                                 { background:rgba(255,255,255,0.9) !important; border-color:#d0daea !important; }
 .admin-shell.light aside a                               { color:#5a6e88; }
+.admin-shell.light aside.state-admin-sidebar a[aria-current='page'] { color:#1e3a8a !important; }
 .admin-shell.light aside a:hover                         { background:rgba(59,130,246,0.07) !important; color:#17263b !important; }
 
 /* Backdrop backgrounds */

@@ -2,6 +2,9 @@ import React from 'react';
 import { ThemeToggle } from '../UI/ThemeToggle';
 import { useAuthStore } from '../../store/useAuthStore';
 import { GlobalElectionFilter } from './GlobalElectionFilter';
+import { HeaderElectionsBell } from './HeaderElectionsBell';
+import { HeaderInboxBell } from './HeaderInboxBell';
+import { HeaderPlatformBell } from './HeaderPlatformBell';
 import { Shield, RefreshCw } from 'lucide-react';
 
 const Header: React.FC = () => {
@@ -54,6 +57,7 @@ const Header: React.FC = () => {
             </div>
 
             <ThemeToggle />
+            <HeaderPlatformBell />
           </div>
         </div>
       </header>
@@ -68,7 +72,7 @@ const Header: React.FC = () => {
       : 'Administrator';
 
   return (
-    <header className="relative z-10 hidden h-16 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-8 dark:border-slate-800 dark:bg-slate-950 lg:flex">
+    <header className="relative z-[105] hidden h-16 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-8 dark:border-slate-800 dark:bg-slate-950 lg:flex">
       <div>
         <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">State operations</p>
         <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
@@ -82,6 +86,8 @@ const Header: React.FC = () => {
           </span>
         )}
         <ThemeToggle compact />
+        <HeaderElectionsBell />
+        <HeaderInboxBell />
       </div>
     </header>
   );
