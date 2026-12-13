@@ -1407,6 +1407,7 @@ export const PollingUnitReviewPage: React.FC<PollingUnitReviewPageProps> = ({
               queryClient.invalidateQueries({ queryKey: ['admin', 'pu-submissions'] });
               queryClient.invalidateQueries({ queryKey: ['geography', 'pu-stats'] });
               queryClient.invalidateQueries({ queryKey: ['geography', 'polling-units'] });
+              queryClient.invalidateQueries({ queryKey: ['gis'] });
               queryClient.invalidateQueries({ queryKey: ['admin', 'dashboard'] });
             }}
           />

@@ -1,11 +1,36 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import { Building, CalendarDays, CheckCircle2, Crosshair, LocateFixed, MapPin, Users } from 'lucide-react';
+import { CircleMarker, MapContainer, Popup, TileLayer, useMap } from 'react-leaflet';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { useMyAssignment } from './useMyAssignment';
 import { ObserverLayout } from '../../components/Observer/ObserverLayout';
 import { formatDateTime } from '../../utils/formatting';
 import api from '../../api';
+
+type MapCoordinate = [number, number];
+
+const AssignmentMapViewport: React.FC<{ points: MapCoordinate[] }> = ({ points }) => {
+  const map = useMap();
+  useEffect(() => {
+    if (!points.length) return;
+    let bounds = L.latLngBounds(points).pad(0.2);
+    if (points.length === 1) {
+      const [lat, lng] = points[0];
+      bounds = L.latLngBounds([lat - 0.18, lng - 0.18], [lat + 0.18, lng + 0.18]);
+    }
+    map.setMaxBounds(bounds);
+    map.options.maxBoundsViscosity = 1;
+    if (points.length === 1) {
+      map.setView(points[0], 12);
+    } else if (points.length > 1) {
+      map.fitBounds(bounds, { padding: [28, 28], maxZoom: 11 });
+    }
+  }, [map, points]);
+  return null;
+};
 
 export const AssignmentDetails: React.FC = () => {
   const navigate = useNavigate();
@@ -70,6 +95,14 @@ export const AssignmentDetails: React.FC = () => {
 
   const pu = assignment.polling_unit;
   const hasCoordinates = pu.latitude !== null && pu.longitude !== null;
+  const assignedMapPoints = useMemo<MapCoordinate[]>(() => assignments.flatMap((item) => {
+    const latitude = Number(item.polling_unit.latitude);
+    const longitude = Number(item.polling_unit.longitude);
+    return item.polling_unit.latitude !== null && item.polling_unit.longitude !== null
+      && Number.isFinite(latitude) && Number.isFinite(longitude)
+      ? [[latitude, longitude]]
+      : [];
+  }), [assignments]);
 
   return (
     <ObserverLayout
@@ -122,6 +155,45 @@ export const AssignmentDetails: React.FC = () => {
               );
             })}
           </div>
+        </section>
+
+        <section className="overflow-hidden rounded-2xl border border-slate-700 bg-slate-900/70 shadow-lg">
+          <div className="p-4 sm:p-5">
+            <h2 className="font-bold text-white">Your assigned area</h2>
+            <p className="mt-1 text-sm text-slate-400">This map contains only polling units assigned to your observer account.</p>
+          </div>
+          {assignedMapPoints.length > 0 ? (
+            <div className="h-64 border-t border-slate-700 sm:h-80">
+              <MapContainer center={assignedMapPoints[0]} zoom={assignedMapPoints.length === 1 ? 12 : 7} scrollWheelZoom maxBoundsViscosity={1} className="h-full w-full">
+                <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' />
+                <AssignmentMapViewport points={assignedMapPoints} />
+                {assignments.map((item) => {
+                  const latitude = Number(item.polling_unit.latitude);
+                  const longitude = Number(item.polling_unit.longitude);
+                  if (item.polling_unit.latitude === null || item.polling_unit.longitude === null || !Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+                  const selected = item.id === assignment.id;
+                  return (
+                    <CircleMarker
+                      key={`assigned-pu-${item.id}`}
+                      center={[latitude, longitude]}
+                      radius={selected ? 8 : 6}
+                      pathOptions={{ color: selected ? '#1d4ed8' : '#059669', fillColor: selected ? '#3b82f6' : '#10b981', fillOpacity: 0.9, weight: 2 }}
+                    >
+                      <Popup>
+                        <strong>{item.polling_unit.name}</strong><br />
+                        {item.election_schedule?.title ?? item.election_schedule?.election?.name ?? 'Assigned election'}<br />
+                        {item.polling_unit.ward?.lga?.name ?? 'LGA unavailable'}
+                      </Popup>
+                    </CircleMarker>
+                  );
+                })}
+              </MapContainer>
+            </div>
+          ) : (
+            <div className="border-t border-slate-700 px-4 py-8 text-center text-sm text-amber-200">
+              Your assignments do not have approved map coordinates yet. The locations will appear after the State Admin verifies them.
+            </div>
+          )}
         </section>
 
         {assignment.status === 'pending_confirmation' && (

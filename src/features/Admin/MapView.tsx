@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { MapContainer, TileLayer, CircleMarker, Popup } from 'react-leaflet';
+import { MapContainer, TileLayer, CircleMarker, Popup, useMap } from 'react-leaflet';
+import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import AdminLayout from '../../components/Layout/AdminLayout';
-import { gisAPI } from './api';
+import { gisAPI, type MapIncident, type MapObserver, type MapPollingUnit } from './api';
+import { useAuthStore } from '../../store/useAuthStore';
 
 const severityColor: Record<string, string> = {
   critical: '#ef4444',
@@ -12,14 +14,73 @@ const severityColor: Record<string, string> = {
   low: '#9ca3af',
 };
 
-const NIGERIA_CENTER: [number, number] = [9.05, 7.49];
+const NIGERIA_CENTER: [number, number] = [9.082, 8.6753];
+
+type Coordinate = [number, number];
+
+function toCoordinate(latitude: unknown, longitude: unknown): Coordinate | null {
+  if (latitude === null || latitude === undefined || longitude === null || longitude === undefined || latitude === '' || longitude === '') return null;
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+  return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+    ? [lat, lng]
+    : null;
+}
+
+const ScopedMapViewport: React.FC<{
+  points: Coordinate[];
+  ready: boolean;
+  stateAdmin: boolean;
+}> = ({ points, ready, stateAdmin }) => {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!ready) return;
+    if (points.length === 0) {
+      map.setMaxBounds(L.latLngBounds([[-90, -180], [90, 180]]));
+      map.setView(NIGERIA_CENTER, 6);
+      return;
+    }
+    const scopeBounds = L.latLngBounds(points).pad(stateAdmin ? 0.35 : 0.2);
+    map.setMaxBounds(scopeBounds);
+    map.options.maxBoundsViscosity = 1;
+    if (points.length === 1) {
+      const [lat, lng] = points[0];
+      const padding = stateAdmin ? 0.55 : 0.18;
+      const singlePointBounds = L.latLngBounds(
+        [lat - padding, lng - padding],
+        [lat + padding, lng + padding],
+      );
+      map.setMaxBounds(singlePointBounds);
+      map.setView(points[0], stateAdmin ? 11 : 9);
+      return;
+    }
+    map.fitBounds(scopeBounds, {
+      padding: [36, 36],
+      maxZoom: stateAdmin ? 12 : 9,
+    });
+  }, [map, points, ready, stateAdmin]);
+
+  return null;
+};
 
 export const MapView: React.FC = () => {
   const [layers, setLayers] = useState({ pollingUnits: true, observers: true, incidents: true });
+  const user = useAuthStore((state) => state.user);
+  const scopeKey = [user?.id, user?.role_type ?? user?.role, user?.state_id];
 
-  const pollingUnits = useQuery({ queryKey: ['gis', 'polling-units'], queryFn: gisAPI.pollingUnits, refetchInterval: 60_000 });
-  const observers = useQuery({ queryKey: ['gis', 'observers'], queryFn: gisAPI.observers, refetchInterval: 15_000 });
-  const incidents = useQuery({ queryKey: ['gis', 'incidents'], queryFn: gisAPI.incidents, refetchInterval: 15_000 });
+  const pollingUnits = useQuery({ queryKey: ['gis', 'polling-units', ...scopeKey], queryFn: gisAPI.pollingUnits, refetchInterval: 60_000 });
+  const observers = useQuery({ queryKey: ['gis', 'observers', ...scopeKey], queryFn: gisAPI.observers, refetchInterval: 15_000 });
+  const incidents = useQuery({ queryKey: ['gis', 'incidents', ...scopeKey], queryFn: gisAPI.incidents, refetchInterval: 15_000 });
+
+  const points = useMemo(() => [
+    ...(pollingUnits.data?.data ?? []).map((unit: MapPollingUnit) => toCoordinate(unit.latitude, unit.longitude)),
+    ...(observers.data?.data ?? []).map((observer: MapObserver) => toCoordinate(observer.latitude, observer.longitude)),
+    ...(incidents.data?.data ?? []).map((incident: MapIncident) => toCoordinate(incident.latitude, incident.longitude)),
+  ].filter((point): point is Coordinate => point !== null), [pollingUnits.data, observers.data, incidents.data]);
+  const mapReady = pollingUnits.isSuccess || observers.isSuccess || incidents.isSuccess;
+  const isLgaAdmin = (user?.role_type ?? user?.role) === 'state_admin';
+  const stateLabel = user?.state_name ?? 'your assigned area';
 
   const toggle = (key: keyof typeof layers) => setLayers((l) => ({ ...l, [key]: !l[key] }));
 
@@ -32,7 +93,7 @@ export const MapView: React.FC = () => {
               Live Map
               <span className="rounded bg-green-600 px-2 py-1 align-middle text-xs text-green-100">LIVE</span>
             </h2>
-            <p className="text-sm text-gray-400">Polling units, observer positions, and open incidents.</p>
+            <p className="text-sm text-gray-400">Showing polling units, observer positions, and open incidents in {stateLabel} and your assigned scope.</p>
           </div>
           <div className="flex flex-wrap gap-2 text-sm">
             <LayerToggle label={`Polling Units (${pollingUnits.data?.data.length ?? 0})`} active={layers.pollingUnits} onClick={() => toggle('pollingUnits')} color="#3b82f6" />
@@ -41,8 +102,9 @@ export const MapView: React.FC = () => {
           </div>
         </div>
 
-        <div className="h-[calc(100vh-380px)] min-h-105 overflow-hidden rounded-lg border border-gray-700 sm:h-[calc(100vh-320px)] lg:h-[calc(100vh-260px)]">
-          <MapContainer center={NIGERIA_CENTER} zoom={13} style={{ height: '100%', width: '100%', background: '#111827' }}>
+        <div className="relative h-[calc(100vh-380px)] min-h-105 overflow-hidden rounded-lg border border-gray-700 sm:h-[calc(100vh-320px)] lg:h-[calc(100vh-260px)]">
+          <MapContainer center={NIGERIA_CENTER} zoom={6} maxBoundsViscosity={1} style={{ height: '100%', width: '100%', background: '#111827' }}>
+            <ScopedMapViewport points={points} ready={mapReady} stateAdmin={isLgaAdmin} />
             <TileLayer
               url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
               attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -116,6 +178,11 @@ export const MapView: React.FC = () => {
               </CircleMarker>
             ))}
           </MapContainer>
+          {mapReady && points.length === 0 && (
+            <div className="pointer-events-none absolute inset-x-4 top-4 z-[500] mx-auto max-w-md rounded-xl border border-amber-200 bg-white/95 p-3 text-center text-sm font-medium text-amber-950 shadow dark:border-amber-800 dark:bg-slate-950/95 dark:text-amber-100">
+              No polling-unit or observer coordinates are available in this scope yet. The map is showing Nigeria’s regional overview.
+            </div>
+          )}
         </div>
       </div>
     </AdminLayout>
