@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, BellRing, CheckCircle2, CheckCheck, Circle, Loader2 } from 'lucide-react';
+import { Bell, BellRing, ClipboardCheck, CheckCircle2, CheckCheck, Circle, Loader2 } from 'lucide-react';
 import { getRelativeTime } from '../../utils/formatting';
 import { inboxAPI, stateElectionAPI, type AdminInboxItem, type AdminInboxResponse } from '../../features/Admin/api';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -13,6 +14,7 @@ import { disableSoundAlerts, enableSoundAlerts, isSoundEnabled, playAlertTone } 
  */
 export const HeaderInboxBell: React.FC = () => {
     const userId = useAuthStore((state) => state.user?.id);
+    const navigate = useNavigate();
     const queryClient = useQueryClient();
     const [open, setOpen] = useState(false);
     const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
@@ -115,6 +117,15 @@ export const HeaderInboxBell: React.FC = () => {
         return Number.isFinite(id) ? id : null;
     };
 
+    // Polling-unit evidence submitted by a field observer, awaiting this reviewer.
+    const submissionIdFor = (item: AdminInboxItem): number | null => {
+        const data = item.data;
+        if (!data || data.type !== 'polling_unit_verification') return null;
+        const raw = data.submission_id;
+        const id = typeof raw === 'number' ? raw : Number(raw);
+        return Number.isFinite(id) ? id : null;
+    };
+
     const items = inbox.data?.data ?? [];
     const unread = inbox.data?.unread_count ?? 0;
     const pendingId = confirm.isPending ? confirm.variables?.itemId : undefined;
@@ -201,11 +212,19 @@ export const HeaderInboxBell: React.FC = () => {
                         {items.map((item) => {
                             const isUnread = item.read_at === null;
                             const scheduleId = scheduleIdFor(item);
+                            const submissionId = submissionIdFor(item);
                             const isPending = pendingId === item.id;
                             const activation = () => {
                                 setConfirmError('');
                                 if (scheduleId !== null) {
                                     confirm.mutate({ itemId: item.id, scheduleId });
+                                    return;
+                                }
+                                // Open the verification modal for the submitted evidence.
+                                if (submissionId !== null) {
+                                    if (isUnread) markRead.mutate(item.id);
+                                    setOpen(false);
+                                    navigate(`/admin/polling-units?review=${submissionId}`);
                                     return;
                                 }
                                 if (isUnread) markRead.mutate(item.id);
@@ -239,6 +258,12 @@ export const HeaderInboxBell: React.FC = () => {
                                             <span className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-700">
                                                 {isPending ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <CheckCircle2 size={14} aria-hidden="true" />}
                                                 {isPending ? 'Confirming…' : 'Confirm election'}
+                                            </span>
+                                        )}
+                                        {submissionId !== null && (
+                                            <span className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-700">
+                                                <ClipboardCheck size={14} aria-hidden="true" />
+                                                Review &amp; verify
                                             </span>
                                         )}
                                     </span>

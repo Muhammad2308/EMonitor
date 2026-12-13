@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
-import { Building, CheckCircle2, Crosshair, LocateFixed, MapPin, Radio, Users } from 'lucide-react';
+import { Building, CalendarDays, CheckCircle2, Crosshair, LocateFixed, MapPin, Users } from 'lucide-react';
 import { useMyAssignment } from './useMyAssignment';
 import { ObserverLayout } from '../../components/Observer/ObserverLayout';
 import { formatDateTime } from '../../utils/formatting';
@@ -32,7 +32,7 @@ export const AssignmentDetails: React.FC = () => {
 
   if (isLoading) {
     return (
-      <ObserverLayout title="My Assignment" subtitle="POLLING UNIT BRIEF" backTo="/dashboard">
+      <ObserverLayout title="Polling Units" subtitle="ELECTION ASSIGNMENTS" backTo="/dashboard">
         <div className="flex h-64 items-center justify-center text-slate-400">
           Loading assignment details…
         </div>
@@ -43,25 +43,25 @@ export const AssignmentDetails: React.FC = () => {
   if (!assignment) {
     return (
       <ObserverLayout
-        title="My Assignment"
-        subtitle="POLLING UNIT BRIEF"
+        title="Polling Units"
+        subtitle="ELECTION ASSIGNMENTS"
         backTo="/dashboard"
         onRefresh={() => void refresh()}
       >
         <div className="mx-auto max-w-lg rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center shadow-lg">
           <Users size={42} className="mx-auto mb-3 text-slate-500" />
-          <h2 className="text-lg font-bold text-white">No Active Assignment Found</h2>
+          <h2 className="text-lg font-bold text-white">No polling unit assignments yet</h2>
           <p className="mt-1 text-sm text-slate-400">
             {requestedAssignmentUnavailable
-              ? 'This assignment is not available to your account. Choose one of your current assignments instead.'
-              : 'Contact your State Administrator to assign you to an election and polling unit.'}
+              ? 'This assignment is not available to your account. Refresh to see your current assignments.'
+              : 'Your State Administrator will assign an election and polling unit to your account.'}
           </p>
           <button
             type="button"
-            onClick={() => navigate('/observer/elections')}
+            onClick={() => void refresh()}
             className="mt-5 inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2.5 text-sm font-bold text-white transition-colors"
           >
-            <Crosshair size={16} /> View assignments
+            <Crosshair size={16} /> Refresh assignments
           </button>
         </div>
       </ObserverLayout>
@@ -85,6 +85,44 @@ export const AssignmentDetails: React.FC = () => {
             Showing your last synchronized assignment from encrypted offline storage.
           </div>
         )}
+
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-lg font-bold text-white">All assigned polling units</h2>
+            <p className="mt-1 text-sm text-slate-400">Choose the election assignment you are working on. Check-in and monitoring use the selected assignment.</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {assignments.map((item) => {
+              const active = item.id === assignment.id;
+              const schedule = item.election_schedule;
+              const electionName = schedule?.title ?? schedule?.election?.name ?? 'Assigned election';
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    selectAssignment(item.id);
+                    navigate(`/assignment?assignment=${item.id}`);
+                  }}
+                  aria-pressed={active}
+                  className={`rounded-xl border p-4 text-left transition ${active ? 'border-blue-500 bg-blue-950/40 ring-1 ring-blue-500/40' : 'border-slate-700 bg-slate-900/70 hover:border-slate-500'}`}
+                >
+                  <span className="flex items-start justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className="block truncate text-xs font-bold uppercase tracking-wider text-sky-300">{electionName}</span>
+                      <span className="mt-1 block truncate font-bold text-white">{item.polling_unit.name}</span>
+                      <span className="mt-1 block text-xs text-slate-400">{item.polling_unit.pu_code} · {new Date(schedule?.starts_at ?? item.election_date).toLocaleDateString()}</span>
+                    </span>
+                    <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${item.status === 'accepted' ? 'bg-emerald-950 text-emerald-200' : item.status === 'declined' ? 'bg-rose-950 text-rose-200' : 'bg-amber-950 text-amber-200'}`}>
+                      {item.status?.replaceAll('_', ' ') ?? 'pending'}
+                    </span>
+                  </span>
+                  <span className="mt-3 flex items-center gap-1 text-xs text-slate-400"><CalendarDays size={13} />{schedule?.election?.type ?? 'Election schedule'}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
 
         {assignment.status === 'pending_confirmation' && (
           <section className="rounded-xl border border-amber-500/30 bg-amber-950/30 p-4 text-amber-100">
@@ -169,16 +207,16 @@ export const AssignmentDetails: React.FC = () => {
               className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-4 text-sm font-bold text-white shadow-lg shadow-emerald-950/50 transition-colors"
             >
               <LocateFixed size={18} />
-              Proceed to On-Site Check-In
+              Proceed to Check-In
             </button>
           ) : (
             <button
               type="button"
-              onClick={() => navigate('/election-monitoring')}
+              onClick={() => navigate(`/register-polling-unit?pu=${pu.id}`)}
               className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/80 hover:bg-slate-700 px-5 py-4 text-sm font-bold text-white transition-colors"
             >
-              <Radio size={18} />
-              Start Live Monitoring
+              <LocateFixed size={18} />
+              Verify Location First
             </button>
           )}
         </div>

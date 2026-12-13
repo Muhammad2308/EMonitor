@@ -22,6 +22,7 @@ import { useGeolocation, calculateDistance } from '../../hooks/useGeolocation';
 import { syncManager } from '../../api/SyncManager';
 import { useMyAssignment } from '../Assignments/useMyAssignment';
 import { ObserverLayout } from '../../components/Observer/ObserverLayout';
+import { ElectionMonitoring } from '../Observer/ElectionMonitoring';
 import { db } from '../../storage/db';
 
 const MAX_DISTANCE = 500; // 500 meters geofence radius
@@ -72,7 +73,7 @@ const MapController: React.FC<{
 export const CheckIn: React.FC = () => {
   const navigate = useNavigate();
   const { position, hasLock, isTracking, error: gpsError, startTracking, stopTracking } = useGeolocation();
-  const { assignment, isLoading, refresh } = useMyAssignment();
+  const { assignment, assignments, selectAssignment, isLoading, refresh } = useMyAssignment();
   const [submitting, setSubmitting] = useState(false);
   const [checkInActionId, setCheckInActionId] = useState<string | null>(null);
   const [checkInError, setCheckInError] = useState('');
@@ -133,8 +134,8 @@ export const CheckIn: React.FC = () => {
           polling_unit_id: assignedPU.id,
           latitude: position.latitude,
           longitude: position.longitude,
+          accuracy_m: position.accuracy,
           check_in_time: new Date().toISOString(),
-          distance_from_pu: Math.round(distance ?? 0),
         },
         10
       );
@@ -196,9 +197,9 @@ export const CheckIn: React.FC = () => {
             </p>
             <button
               className="secondary-action max-w-xs"
-              onClick={() => navigate(!assignedPU ? '/observer/elections' : assignment.status !== 'accepted' ? '/assignment' : '/register-polling-unit')}
+              onClick={() => navigate(!assignedPU ? '/assignment' : assignment.status !== 'accepted' ? '/assignment' : '/register-polling-unit')}
             >
-              {!assignedPU ? 'View elections & assignments' : assignment.status !== 'accepted' ? 'Review assignment' : 'Verify Polling Unit Location'}
+              {!assignedPU ? 'View polling-unit assignments' : assignment.status !== 'accepted' ? 'Review assignment' : 'Verify Polling Unit Location'}
             </button>
           </div>
           </main>
@@ -216,10 +217,10 @@ export const CheckIn: React.FC = () => {
         <style>{css}</style>
         <main className="field-main">
         <section className="intro">
-          <div>
+          <div className="intro-copy">
             <p className="eyebrow">FIELD PRESENCE VERIFICATION</p>
             <h1>Check In at Polling Unit</h1>
-            <p>Verify your physical presence within the 500m geofence of your assigned polling unit.</p>
+            <p>{assignment.election_schedule?.title ?? assignment.election_schedule?.election?.name ?? 'Assigned election'} · {new Date(assignment.election_schedule?.starts_at ?? assignment.election_date).toLocaleDateString()} · Verify within the 500m geofence.</p>
           </div>
           <button
             className="refresh"
@@ -232,10 +233,35 @@ export const CheckIn: React.FC = () => {
           </button>
         </section>
 
-        <section className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <div>
+        {assignments.length > 1 && (
+          <label className="mb-4 block rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+            <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-500">Selected election and polling unit</span>
+            <select
+              value={assignment.id}
+              onChange={(event) => {
+                const nextId = Number(event.target.value);
+                if (selectAssignment(nextId)) {
+                  stopTracking();
+                  setCheckInActionId(null);
+                  setCheckInError('');
+                  setRecenterTrigger((current) => current + 1);
+                }
+              }}
+              className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            >
+              {assignments.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {(item.election_schedule?.title ?? item.election_schedule?.election?.name ?? 'Election') + ' · ' + item.polling_unit.name + ' · ' + new Date(item.election_schedule?.starts_at ?? item.election_date).toLocaleDateString()}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        <section className="checkin-location-controls mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="checkin-location-copy">
             <p className="font-bold">{isTracking ? 'Location is active for this check-in' : position ? 'Location is stopped; last fix is not live' : 'Location is off'}</p>
-            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+            <p className="checkin-status-copy mt-1 text-sm text-slate-600 dark:text-slate-300">
               {gpsError || (position
                 ? `GPS accuracy ±${Math.round(position.accuracy)} m · ${hasFreshFix ? 'fresh fix' : 'fix is older than 1 minute'}${hasLock ? ' · good accuracy' : ''}`
                 : 'Start location when you are ready to confirm your presence.')}
@@ -547,6 +573,13 @@ export const CheckIn: React.FC = () => {
             </article>
           </section>
         </div>
+        <section className="mt-6 space-y-3">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">Live monitoring and incident reports</h2>
+            <p className="text-sm text-slate-600 dark:text-slate-400">Monitoring is tied to the selected election schedule and opens after your assignment is accepted and this polling unit location is verified.</p>
+          </div>
+          <ElectionMonitoring key={assignment.id} embedded />
+        </section>
       </main>
       </div>
     </ObserverLayout>
@@ -626,9 +659,15 @@ const css = `
 
 .checkin-grid {
   display: grid;
-  grid-template-columns: 1.25fr 0.75fr;
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
 }
+
+.checkin-grid > .map-card { grid-column: 1 / -1; grid-row: 2; }
+.checkin-grid > .side-column { display: contents; }
+.checkin-grid .pu-info-card { grid-column: 1; grid-row: 1; }
+.checkin-grid .telemetry-card { grid-column: 2; grid-row: 1; }
+.checkin-grid .action-box { grid-column: 1 / -1; grid-row: 3; }
 
 .map-card, .pu-info-card, .telemetry-card, .action-box, .empty-card {
   background: #fff;
@@ -807,9 +846,7 @@ const css = `
 }
 
 .side-column {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+  display: contents;
 }
 
 .pu-info-card, .telemetry-card, .action-box {
@@ -1093,6 +1130,10 @@ const css = `
   .checkin-grid {
     grid-template-columns: 1fr;
   }
+  .checkin-grid .pu-info-card { grid-column: 1; grid-row: 1; }
+  .checkin-grid .telemetry-card { grid-column: 1; grid-row: 2; }
+  .checkin-grid > .map-card { grid-column: 1; grid-row: 3; }
+  .checkin-grid .action-box { grid-column: 1; grid-row: 4; }
   .map-container {
     height: 300px;
   }
@@ -1102,20 +1143,21 @@ const css = `
   .field-main {
     padding: 20px 16px 48px;
   }
-  .intro {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 14px;
-    margin-bottom: 20px;
-  }
-  .intro h1 {
-    font-size: 24px;
-  }
+  .intro { justify-content: flex-end; margin-bottom: 10px; }
+  .intro-copy { display: none; }
   .refresh {
-    width: 100%;
+    width: auto;
     min-height: 44px;
     justify-content: center;
   }
+  .checkin-status-copy { display: none; }
+  .checkin-location-copy { display: none; }
+  .checkin-location-controls { padding: 10px; }
+  .checkin-location-controls > button { width: 100%; }
+  .checkin-grid { gap: 10px; }
+  .pu-info-card, .telemetry-card, .action-box, .map-card { padding: 14px; }
+  .pu-info-card h2 { font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+  .telemetry-card .telemetry-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
   .map-overlay-legend {
     top: 8px;
     left: 8px;

@@ -2,10 +2,8 @@ import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  AlertTriangle,
   ArrowLeft,
   Bell,
-  CalendarDays,
   CloudOff,
   Crosshair,
   CircleHelp,
@@ -14,7 +12,6 @@ import {
   Home,
   LocateFixed,
   LogOut,
-  Map,
   MapPin,
   Radio,
   RefreshCw,
@@ -38,20 +35,16 @@ interface ObserverLayoutProps {
 
 const OBSERVER_NAV = [
   { id: 'overview', label: 'Overview', shortLabel: 'Home', icon: Home, href: '/dashboard' },
-  { id: 'assignment', label: 'My Polling Unit', shortLabel: 'Unit', icon: MapPin, href: '/assignment' },
-  { id: 'elections', label: 'Elections', shortLabel: 'Elections', icon: CalendarDays, href: '/observer/elections' },
-  { id: 'map', label: 'Service Map', shortLabel: 'Map', icon: Map, href: '/observer/map' },
+  { id: 'assignment', label: 'Polling Units', shortLabel: 'Units', icon: MapPin, href: '/assignment' },
   { id: 'notifications', label: 'Inbox', shortLabel: 'Inbox', icon: Bell, href: '/observer/notifications' },
   { id: 'reports', label: 'My Reports', shortLabel: 'Reports', icon: FileText, href: '/observer/reports' },
   { id: 'verify', label: 'Verify PU Location', shortLabel: 'Verify', icon: Crosshair, href: '/register-polling-unit' },
-  { id: 'checkin', label: 'On-Site Check-In', shortLabel: 'Check-In', icon: LocateFixed, href: '/checkin' },
-  { id: 'report', label: 'Report Incident', shortLabel: 'Report', icon: AlertTriangle, href: '/report' },
-  { id: 'monitoring', label: 'Live Monitoring', shortLabel: 'Live', icon: Radio, href: '/election-monitoring' },
+  { id: 'checkin', label: 'Check-In', shortLabel: 'Check-In', icon: LocateFixed, href: '/checkin' },
   { id: 'settings', label: 'Settings & Privacy', shortLabel: 'Settings', icon: Settings, href: '/observer/settings' },
   { id: 'help', label: 'Help & Troubleshooting', shortLabel: 'Help', icon: CircleHelp, href: '/observer/help' },
 ];
 
-const MOBILE_NAV_IDS = new Set(['overview', 'assignment', 'map', 'notifications']);
+const MOBILE_NAV_IDS = new Set(['overview', 'assignment', 'checkin', 'notifications']);
 
 const isNavItemActive = (pathname: string, href: string) =>
   pathname === href || (href !== '/dashboard' && pathname.startsWith(`${href}/`));

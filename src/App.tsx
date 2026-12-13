@@ -16,11 +16,7 @@ const AssignmentsPage = lazy(() => import('./features/Admin/AssignmentsPage'));
 const MapView = lazy(() => import('./features/Admin/MapView'));
 const PollingUnitReviewPage = lazy(() => import('./features/Admin/PollingUnitReviewPage'));
 const RegisterPollingUnit = lazy(() => import('./features/PollingUnits/RegisterPollingUnit'));
-const ElectionMonitoring = lazy(() => import('./features/Observer/ElectionMonitoring'));
-const IncidentForm = lazy(() => import('./features/Incidents/IncidentForm').then((module) => ({ default: module.IncidentForm })));
 const InstallInvitationPage = lazy(() => import('./features/Observer/InstallInvitationPage').then((module) => ({ default: module.InstallInvitationPage })));
-const ElectionsSwitcherPage = lazy(() => import('./features/Observer/ElectionsSwitcherPage').then((module) => ({ default: module.ElectionsSwitcherPage })));
-const ObserverMapPage = lazy(() => import('./features/Observer/ObserverMapPage').then((module) => ({ default: module.ObserverMapPage })));
 const ObserverNotificationsPage = lazy(() => import('./features/Observer/ObserverNotificationsPage').then((module) => ({ default: module.ObserverNotificationsPage })));
 const ObserverReportsPage = lazy(() => import('./features/Observer/ObserverReportsPage').then((module) => ({ default: module.ObserverReportsPage })));
 const ObserverSettingsPage = lazy(() => import('./features/Observer/ObserverSettingsPage').then((module) => ({ default: module.ObserverSettingsPage })));
@@ -90,13 +86,13 @@ const App: React.FC = () => {
 
             {/* Observer field app */}
             <Route path="/dashboard" element={<ObserverRoute><Dashboard /></ObserverRoute>} />
-            <Route path="/report" element={<ObserverRoute><IncidentForm /></ObserverRoute>} />
+            <Route path="/report" element={<ObserverRoute><Navigate to="/checkin" replace /></ObserverRoute>} />
             <Route path="/checkin" element={<ObserverRoute><CheckIn /></ObserverRoute>} />
             <Route path="/assignment" element={<ObserverRoute><AssignmentDetails /></ObserverRoute>} />
-            <Route path="/election-monitoring" element={<ObserverRoute><ElectionMonitoring /></ObserverRoute>} />
+            <Route path="/election-monitoring" element={<ObserverRoute><Navigate to="/checkin" replace /></ObserverRoute>} />
             <Route path="/register-polling-unit" element={<ObserverRoute><RegisterPollingUnit /></ObserverRoute>} />
-            <Route path="/observer/elections" element={<ObserverRoute><ElectionsSwitcherPage /></ObserverRoute>} />
-            <Route path="/observer/map" element={<ObserverRoute><ObserverMapPage /></ObserverRoute>} />
+            <Route path="/observer/elections" element={<ObserverRoute><Navigate to="/assignment" replace /></ObserverRoute>} />
+            <Route path="/observer/map" element={<ObserverRoute><Navigate to="/checkin" replace /></ObserverRoute>} />
             <Route path="/observer/notifications" element={<ObserverRoute><ObserverNotificationsPage /></ObserverRoute>} />
             <Route path="/observer/reports" element={<ObserverRoute><ObserverReportsPage /></ObserverRoute>} />
             <Route path="/observer/settings" element={<ObserverRoute><ObserverSettingsPage /></ObserverRoute>} />

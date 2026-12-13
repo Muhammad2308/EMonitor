@@ -42,7 +42,7 @@ export function getNotificationRoute(data: Record<string, unknown> | null): stri
     case 'assignment':
       return typeof assignmentId === 'number' || typeof assignmentId === 'string'
         ? `/assignment?assignment=${encodeURIComponent(String(assignmentId))}`
-        : '/observer/elections';
+        : '/assignment';
     case 'polling_unit_submission':
     case 'polling_unit_location_approved':
     case 'polling_unit_location_rejected':

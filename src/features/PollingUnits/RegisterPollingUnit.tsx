@@ -15,13 +15,15 @@ import {
   Info,
   Calendar,
   ArrowRight,
+  Maximize2,
+  AlertTriangle,
 } from 'lucide-react';
-import { CircleMarker, MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet';
+import { CircleMarker, MapContainer, Polyline, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import api from '../../api';
-import { useGeolocation } from '../../hooks/useGeolocation';
+import { calculateDistance, useGeolocation } from '../../hooks/useGeolocation';
 import { ObserverLayout } from '../../components/Observer/ObserverLayout';
-import { Alert, Badge, Button } from '../../components/UI';
+import { Alert, Badge, Button, ImageLightbox } from '../../components/UI';
 import { formatDateTime } from '../../utils/formatting';
 import { db, type ObserverAssignment, type QueuedAction } from '../../storage/db';
 import { syncManager } from '../../api/SyncManager';
@@ -100,6 +102,18 @@ const MapCenterController: React.FC<{ center: [number, number] }> = ({ center })
   return null;
 };
 
+/** Fits the map to show both the INEC baseline and the observer point. */
+const FitBoundsController: React.FC<{ points: [number, number][]; signature: string }> = ({ points, signature }) => {
+  const map = useMap();
+  useEffect(() => {
+    if (points.length < 2) return;
+    map.fitBounds(points, { padding: [45, 45], maxZoom: 17 });
+    // Signature captures the coordinates; points is stable for a given signature.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, signature]);
+  return null;
+};
+
 export const RegisterPollingUnit: React.FC = () => {
   const queryClient = useQueryClient();
   const {
@@ -124,6 +138,7 @@ export const RegisterPollingUnit: React.FC = () => {
   const [formError, setFormError] = useState<string | null>(null);
   const [photos, setPhotos] = useState<PendingPhoto[]>([]);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; label: string } | null>(null);
 
   const queuedSubmissions = useLiveQuery(
     () => db.queued_actions.filter((action) => action.type === 'POLLING_UNIT_SUBMISSION').toArray(),
@@ -295,6 +310,21 @@ export const RegisterPollingUnit: React.FC = () => {
     : activeAssignment?.polling_unit.latitude != null && activeAssignment?.polling_unit.longitude != null
       ? [Number(activeAssignment.polling_unit.latitude), Number(activeAssignment.polling_unit.longitude)]
       : DEFAULT_NIGERIA_CENTER;
+
+  // INEC baseline (registered) vs the observer's captured point.
+  const inecLat = activeAssignment?.polling_unit.latitude != null ? Number(activeAssignment.polling_unit.latitude) : null;
+  const inecLng = activeAssignment?.polling_unit.longitude != null ? Number(activeAssignment.polling_unit.longitude) : null;
+  const inecPoint: [number, number] | null = inecLat !== null && inecLng !== null ? [inecLat, inecLng] : null;
+  const observerPoint: [number, number] | null = hasValidCoords ? [parsedLat, parsedLng] : null;
+
+  const distanceM = inecPoint && observerPoint
+    ? calculateDistance(inecPoint[0], inecPoint[1], observerPoint[0], observerPoint[1])
+    : null;
+
+  const fitPoints: [number, number][] = [];
+  if (inecPoint) fitPoints.push(inecPoint);
+  if (observerPoint) fitPoints.push(observerPoint);
+  const fitSignature = fitPoints.map(([lat, lng]) => `${lat.toFixed(6)},${lng.toFixed(6)}`).join('|');
 
   const canSubmit =
     Boolean(activeAssignment) &&
@@ -616,6 +646,65 @@ export const RegisterPollingUnit: React.FC = () => {
                 </div>
               </div>
 
+              {/* INEC baseline vs observer capture cross-check */}
+              <div className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                  <Crosshair size={14} className="text-blue-400" /> Coordinate Cross-Check
+                </span>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-lg border border-emerald-600/30 bg-emerald-950/20 p-3">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">INEC registered location</div>
+                    {inecPoint ? (
+                      <div className="mt-1 font-mono text-xs text-white">{inecLat!.toFixed(5)}, {inecLng!.toFixed(5)}</div>
+                    ) : (
+                      <div className="mt-1 text-xs text-slate-400">No baseline coordinates on record.</div>
+                    )}
+                  </div>
+                  <div className="rounded-lg border border-amber-600/30 bg-amber-950/20 p-3">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">Your captured location</div>
+                    {observerPoint ? (
+                      <div className="mt-1 font-mono text-xs text-white">{parsedLat.toFixed(5)}, {parsedLng.toFixed(5)}</div>
+                    ) : (
+                      <div className="mt-1 text-xs text-slate-400">Capture GPS to compare.</div>
+                    )}
+                  </div>
+                </div>
+
+                {distanceM !== null ? (
+                  <div
+                    className={`flex items-start gap-2 rounded-lg border p-3 text-xs ${
+                      distanceM <= 50
+                        ? 'border-emerald-600/40 bg-emerald-950/20 text-emerald-200'
+                        : distanceM <= 200
+                          ? 'border-amber-600/40 bg-amber-950/25 text-amber-200'
+                          : 'border-red-700/50 bg-red-950/30 text-red-200'
+                    }`}
+                  >
+                    {distanceM <= 50 ? (
+                      <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
+                    ) : (
+                      <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                    )}
+                    <span>
+                      <strong className="font-mono">
+                        {distanceM >= 1000 ? `${(distanceM / 1000).toFixed(2)} km` : `${Math.round(distanceM)} m`}
+                      </strong>{' '}
+                      from the INEC registered point.{' '}
+                      {distanceM <= 50
+                        ? 'Within tolerance.'
+                        : distanceM <= 200
+                          ? 'Moderate offset — flagged to the reviewer.'
+                          : 'Far from the registered location — will be flagged.'}
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    Both the INEC baseline and your captured coordinates are required to measure the offset.
+                  </p>
+                )}
+              </div>
+
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between text-xs text-slate-400">
                   <span className="font-semibold uppercase tracking-wider flex items-center gap-1.5">
@@ -627,7 +716,7 @@ export const RegisterPollingUnit: React.FC = () => {
                 <div className="h-56 w-full rounded-xl overflow-hidden border border-slate-800 relative z-10 bg-slate-950">
                   <MapContainer
                     center={currentMapCenter}
-                    zoom={hasValidCoords ? 14 : 6}
+                    zoom={hasValidCoords ? 14 : inecPoint ? 14 : 6}
                     scrollWheelZoom={false}
                     style={{ height: '100%', width: '100%' }}
                   >
@@ -636,15 +725,41 @@ export const RegisterPollingUnit: React.FC = () => {
                       attribution="&copy; OpenStreetMap"
                     />
                     <MapClickHandler onLocationSelect={handleMapLocationSelect} />
-                    {hasValidCoords && <MapCenterController center={[parsedLat, parsedLng]} />}
 
-                    {hasValidCoords && (
+                    {inecPoint && observerPoint ? (
+                      <FitBoundsController points={fitPoints} signature={fitSignature} />
+                    ) : (
+                      hasValidCoords && <MapCenterController center={[parsedLat, parsedLng]} />
+                    )}
+
+                    {inecPoint && observerPoint && (
+                      <Polyline
+                        positions={[inecPoint, observerPoint]}
+                        pathOptions={{ color: '#94a3b8', weight: 2, dashArray: '4 6' }}
+                      />
+                    )}
+
+                    {inecPoint && (
                       <CircleMarker
-                        center={[parsedLat, parsedLng]}
+                        center={inecPoint}
                         radius={9}
                         pathOptions={{
-                          color: '#2563eb',
-                          fillColor: '#60a5fa',
+                          color: '#16a34a',
+                          fillColor: '#22c55e',
+                          fillOpacity: 0.35,
+                          weight: 3,
+                          dashArray: '2 4',
+                        }}
+                      />
+                    )}
+
+                    {observerPoint && (
+                      <CircleMarker
+                        center={observerPoint}
+                        radius={9}
+                        pathOptions={{
+                          color: '#b45309',
+                          fillColor: '#f59e0b',
                           fillOpacity: 0.9,
                           weight: 3,
                         }}
@@ -652,7 +767,17 @@ export const RegisterPollingUnit: React.FC = () => {
                     )}
                   </MapContainer>
                 </div>
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-3 w-3 rounded-full border-2 border-dashed border-green-500" /> INEC registered location
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-3 w-3 rounded-full bg-amber-500" /> Your captured location
+                  </span>
+                </div>
               </div>
+
             </section>
 
             {/* STEP 3: Photo Evidence */}
@@ -700,12 +825,22 @@ export const RegisterPollingUnit: React.FC = () => {
                 <ul className="grid grid-cols-3 gap-3">
                   {photos.map((p, index) => (
                     <li key={p.previewUrl} className="relative group rounded-xl overflow-hidden border border-slate-700 bg-slate-950">
-                      <img
-                        src={p.previewUrl}
-                        alt={`Evidence ${index + 1}`}
-                        className="h-28 w-full object-cover"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent opacity-80" />
+                      <button
+                        type="button"
+                        onClick={() => setLightbox({ src: p.previewUrl, label: `Evidence photo ${index + 1}` })}
+                        className="block w-full"
+                        aria-label={`View evidence photo ${index + 1}`}
+                      >
+                        <img
+                          src={p.previewUrl}
+                          alt={`Evidence ${index + 1}`}
+                          className="h-28 w-full object-cover"
+                        />
+                        <span className="absolute top-1.5 left-1.5 rounded-md bg-slate-900/80 p-1 text-slate-200">
+                          <Maximize2 size={13} />
+                        </span>
+                      </button>
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent opacity-80" />
                       <button
                         type="button"
                         onClick={() => removePhoto(index)}
@@ -826,6 +961,15 @@ export const RegisterPollingUnit: React.FC = () => {
           </ul>
         </section>
       </div>
+
+      {lightbox && (
+        <ImageLightbox
+          src={lightbox.src}
+          alt={lightbox.label}
+          caption={lightbox.label}
+          onClose={() => setLightbox(null)}
+        />
+      )}
     </ObserverLayout>
   );
 };

@@ -39,7 +39,7 @@ function formatElapsedTime(totalSeconds: number): string {
   return [hours, minutes, seconds].map((value) => String(value).padStart(2, '0')).join(':');
 }
 
-export const ElectionMonitoring: React.FC = () => {
+export const ElectionMonitoring: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const user = useAuthStore((state) => state.user);
   const { assignment, isLoading } = useMyAssignment();
   const [monitoring, setMonitoring] = useState(false);
@@ -69,6 +69,7 @@ export const ElectionMonitoring: React.FC = () => {
   const recordingParts = useRef<Blob[]>([]);
   const recordingTimer = useRef<number | null>(null);
   const canStart = assignment?.status === 'accepted'
+    && Boolean(assignment.election_schedule_id)
     && assignment.polling_unit.is_registered === true
     && assignment.polling_unit.latitude !== null
     && assignment.polling_unit.longitude !== null;
@@ -424,25 +425,28 @@ export const ElectionMonitoring: React.FC = () => {
   };
 
   if (isLoading) {
+    const loadingContent = <div className="min-h-[12rem] p-6 text-slate-500">Loading your assigned election and polling unit…</div>;
+    if (embedded) return loadingContent;
     return (
       <ObserverLayout title="Live field session" subtitle="OBSERVER OPERATIONS" backTo="/dashboard">
-        <div className="min-h-[50vh] p-6 text-slate-500">Loading your polling-unit assignment…</div>
+        {loadingContent}
       </ObserverLayout>
     );
   }
 
-  return (
-    <ObserverLayout title="Live field session" subtitle="OBSERVER OPERATIONS" backTo="/dashboard">
-      <div className="mx-auto max-w-5xl space-y-6">
+  const content = (
+      <div className={`mx-auto max-w-5xl space-y-6 ${embedded ? 'rounded-2xl border border-slate-800 bg-slate-950/20 p-4 sm:p-6' : ''}`}>
         {!canStart && (
           <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-950/30 p-4 text-amber-200">
             {!assignment
               ? 'No polling-unit assignment is available. Contact your State Admin.'
               : assignment.status !== 'accepted'
                 ? 'Accept your assignment before starting a field session.'
-                : 'This field session unlocks after State Admin approval of your polling-unit location.'}
-            <Link to={!assignment || assignment.status !== 'accepted' ? '/observer/elections' : '/register-polling-unit'} className="ml-1 font-bold underline underline-offset-2">
-              {!assignment || assignment.status !== 'accepted' ? 'Review assignments' : 'Submit location evidence'}
+                : !assignment.election_schedule_id
+                  ? 'This assignment is not linked to a registered election schedule yet.'
+                  : 'This field session unlocks after State Admin approval of your polling-unit location.'}
+            <Link to={!assignment || assignment.status !== 'accepted' ? '/assignment' : '/register-polling-unit'} className="ml-1 font-bold underline underline-offset-2">
+              {!assignment || assignment.status !== 'accepted' ? 'Review polling-unit assignments' : 'Submit location evidence'}
             </Link>
           </div>
         )}
@@ -584,6 +588,11 @@ export const ElectionMonitoring: React.FC = () => {
           </div>
         )}
       </div>
+  );
+
+  return embedded ? content : (
+    <ObserverLayout title="Live field session" subtitle="OBSERVER OPERATIONS" backTo="/dashboard">
+      {content}
     </ObserverLayout>
   );
 };

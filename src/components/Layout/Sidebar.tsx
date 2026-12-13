@@ -1,7 +1,9 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { LogOut, Radio } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
+import { geographyAPI } from '../../features/PollingUnits/api';
 import { stateAdminNavItems, superAdminNavItems } from './navItems';
 
 const badgeColors: Record<string, string> = {
@@ -19,6 +21,15 @@ const Sidebar: React.FC = () => {
 
   const isSuperAdmin = user?.role === 'cybernet_superadmin' || user?.role_type === 'cybernet_superadmin';
   const navList = isSuperAdmin ? superAdminNavItems : stateAdminNavItems;
+
+  // Pending observer evidence awaiting verification — drives the Polling Units badge.
+  const statsQuery = useQuery({
+    queryKey: ['geography', 'pu-stats'],
+    queryFn: () => geographyAPI.stats(),
+    refetchInterval: 60_000,
+    enabled: !isSuperAdmin && user !== null,
+  });
+  const pendingReviews = statsQuery.data?.pending_submissions ?? 0;
 
   const initials = (user?.name || '?')
     .split(' ')
@@ -74,6 +85,7 @@ const Sidebar: React.FC = () => {
           const active = location.pathname === item.href || (item.href !== '/admin/dashboard' && location.pathname.startsWith(item.href));
           const Icon = item.icon;
           const badgeClass = item.badgeVariant ? (badgeColors[item.badgeVariant] || badgeColors.default) : badgeColors.default;
+          const showPendingBadge = item.id === 'polling-units' && pendingReviews > 0;
 
           return (
             <Link
@@ -110,11 +122,18 @@ const Sidebar: React.FC = () => {
                 </div>
               </div>
 
-              {item.badge && (
+              {showPendingBadge ? (
+                <span
+                  className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-amber-500 px-2 text-[11px] font-black text-slate-950 shadow-sm"
+                  aria-label={`${pendingReviews} polling units awaiting verification`}
+                >
+                  {pendingReviews > 99 ? '99+' : pendingReviews}
+                </span>
+              ) : item.badge ? (
                 <span className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider border ${badgeClass}`}>
                   {item.badge}
                 </span>
-              )}
+              ) : null}
             </Link>
           );
         })}

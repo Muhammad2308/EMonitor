@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, ChevronDown, ClipboardList, Layers, MapPin, Plus, Search, Table2, UserPlus, Users, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, ChevronDown, ClipboardList, Layers, MapPin, Plus, Search, Table2, UserPlus, Users, X } from 'lucide-react';
 import AdminLayout from '../../components/Layout/AdminLayout';
 import { Button } from '../../components/UI';
 import { formatDateTime, formatNumber } from '../../utils/formatting';
@@ -110,6 +110,8 @@ const AssignmentDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     const selectedObserver = observers.data?.data.find((item) => String(item.id) === observerId);
     const selectedUnit = units.find((item) => String(item.id) === pollingUnitId);
     const existingActiveAssignment = existingAssignments.data?.data.find((assignment) => isCurrentAssignment(assignment.status));
+    // No election set for the state (or the lookup failed): block assignment entirely.
+    const scheduleBlocked = !schedules.isLoading && (schedules.isError || scheduleOptions.length === 0);
 
     return (
         <div className="fixed inset-0 z-[120] flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-sm sm:items-center sm:p-4">
@@ -128,11 +130,25 @@ const AssignmentDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
                 {error && <p role="alert" className="mt-4 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-100">{error}</p>}
 
-                <form className="mt-5 space-y-4" onSubmit={(event) => {
-                    event.preventDefault();
-                    setError(null);
-                    create.mutate();
-                }}>
+                {scheduleBlocked ? (
+                        <div className="mt-5 rounded-xl border border-dashed border-amber-300 bg-amber-50 p-6 text-center dark:border-amber-900 dark:bg-amber-950/40">
+                            <AlertCircle size={26} className="mx-auto text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                            <h3 className="mt-3 text-base font-semibold text-amber-950 dark:text-amber-100">No election set for your state</h3>
+                            <p className="mt-1 text-sm text-amber-800 dark:text-amber-200">
+                                {schedules.isError
+                                    ? 'We could not load your state elections. Check your connection and try again.'
+                                    : 'Observers cannot be assigned until an election is set and verified for your state. Confirm the election from the header notifications first.'}
+                            </p>
+                            {schedules.isError && (
+                                <button type="button" onClick={() => void schedules.refetch()} className="mt-4 min-h-10 rounded-lg border border-amber-400 px-4 text-sm font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:text-amber-100 dark:hover:bg-amber-950/60">Retry</button>
+                            )}
+                        </div>
+                    ) : (
+                    <form className="mt-5 space-y-4" onSubmit={(event) => {
+                        event.preventDefault();
+                        setError(null);
+                        create.mutate();
+                    }}>
                     <div>
                         <label htmlFor="assignment-observer-search" className="mb-1.5 block text-sm font-semibold text-slate-800 dark:text-slate-200">Observer</label>
                         <div className="flex flex-col gap-2 sm:flex-row">
@@ -198,6 +214,7 @@ const AssignmentDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                         </Button>
                     </div>
                 </form>
+                    )}
             </section>
         </div>
     );
@@ -372,6 +389,8 @@ const AssignObserverDialog: React.FC<{ observer: AdminUser; onClose: () => void 
 
     const units = pollingUnits.data?.data ?? [];
     const selectedUnit = units.find((unit) => String(unit.id) === pollingUnitId);
+    // No election set for the state (or the lookup failed): block assignment entirely.
+    const scheduleBlocked = !schedules.isLoading && (schedules.isError || scheduleOptions.length === 0);
 
     return (
         <div className="fixed inset-0 z-[120] flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-sm sm:items-center sm:p-4">
@@ -392,6 +411,20 @@ const AssignObserverDialog: React.FC<{ observer: AdminUser; onClose: () => void 
 
                 {error && <p role="alert" className="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-100">{error}</p>}
 
+                {scheduleBlocked ? (
+                    <div className="mt-5 rounded-xl border border-dashed border-amber-300 bg-amber-50 p-6 text-center dark:border-amber-900 dark:bg-amber-950/40">
+                        <AlertCircle size={26} className="mx-auto text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                        <h3 className="mt-3 text-base font-semibold text-amber-950 dark:text-amber-100">No election set for your state</h3>
+                        <p className="mt-1 text-sm text-amber-800 dark:text-amber-200">
+                            {schedules.isError
+                                ? 'We could not load your state elections. Check your connection and try again.'
+                                : 'Observers cannot be assigned until an election is set and verified for your state. Confirm the election from the header notifications first.'}
+                        </p>
+                        {schedules.isError && (
+                            <button type="button" onClick={() => void schedules.refetch()} className="mt-4 min-h-10 rounded-lg border border-amber-400 px-4 text-sm font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:text-amber-100 dark:hover:bg-amber-950/60">Retry</button>
+                        )}
+                    </div>
+                ) : (
                 <form className="mt-5 space-y-4" onSubmit={(event) => { event.preventDefault(); setError(null); create.mutate(); }}>
                     <div>
                         <label htmlFor="assign-observer-election" className="mb-1.5 block text-sm font-semibold text-slate-800 dark:text-slate-200">State election</label>
@@ -431,6 +464,7 @@ const AssignObserverDialog: React.FC<{ observer: AdminUser; onClose: () => void 
                         <Button type="submit" variant="primary" disabled={!pollingUnitId || !scheduleId || create.isPending || schedules.isError || pollingUnits.isError} isLoading={create.isPending} className="min-h-11">Assign observer</Button>
                     </div>
                 </form>
+                )}
             </section>
         </div>
     );
