@@ -102,8 +102,12 @@ class SyncManager {
                     endpoint = '/incidents/media';
                     const formData = new FormData();
                     Object.entries(action.payload).forEach(([key, value]) => {
-                        if (value instanceof Blob) formData.append(key, value);
-                        else if (value !== undefined && value !== null) formData.append(key, String(value));
+                        if (value instanceof Blob) {
+                            const filename = value instanceof File ? value.name : 'evidence';
+                            formData.append(key, value, filename);
+                        } else if (value !== undefined && value !== null) {
+                            formData.append(key, String(value));
+                        }
                     });
                     payload = formData;
                     break;
@@ -122,6 +126,26 @@ class SyncManager {
                             value.forEach((photo: unknown) => {
                                 if (photo instanceof Blob) {
                                     const filename = photo instanceof File ? photo.name : 'evidence.jpg';
+                                    formData.append('photos[]', photo, filename);
+                                }
+                            });
+                        } else if (value instanceof Blob) {
+                            formData.append(key, value);
+                        } else if (value !== undefined && value !== null) {
+                            formData.append(key, String(value));
+                        }
+                    });
+                    payload = formData;
+                    break;
+                }
+                case 'ELECTION_RESULT_SUBMISSION': {
+                    endpoint = '/election-results';
+                    const formData = new FormData();
+                    Object.entries(action.payload).forEach(([key, value]) => {
+                        if (key === 'photos' && Array.isArray(value)) {
+                            value.forEach((photo: unknown) => {
+                                if (photo instanceof Blob) {
+                                    const filename = photo instanceof File ? photo.name : 'ec08.jpg';
                                     formData.append('photos[]', photo, filename);
                                 }
                             });

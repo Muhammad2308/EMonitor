@@ -14,6 +14,7 @@ use App\Modules\ReferenceData\Models\Ward;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 class AssignmentController extends Controller
@@ -31,7 +32,7 @@ class AssignmentController extends Controller
         return User::query()
             ->whereIn('id', $ids)
             ->where('tenant_id', $admin->tenant_id)
-            ->where('role_type', 'observer')
+            ->whereIn('role_type', User::OBSERVER_ROLE_TYPES)
             ->where('status', 'active')
             ->get();
     }
@@ -52,9 +53,77 @@ class AssignmentController extends Controller
         );
     }
 
+    /** Ensure a contestant-linked observer stays inside the seat geography verified for this schedule. */
+    private function assertConstituencyScope(User $observer, PollingUnit $pollingUnit, object $schedule): void
+    {
+        if (! Schema::hasColumn('contestant_registrations', 'constituency_id')
+            || ! $observer->contestant_registration_id) {
+            return;
+        }
+
+        $registration = DB::table('contestant_registrations')
+            ->where('id', $observer->contestant_registration_id)
+            ->where('tenant_id', $observer->tenant_id)
+            ->where('election_schedule_id', $schedule->id)
+            ->where('status', 'active')
+            ->where('payment_status', 'confirmed')
+            ->first(['id', 'constituency_id']);
+        abort_unless($registration, 403, 'This observer is not registered for the selected election.');
+        if (! $registration->constituency_id) {
+            return; // Legacy registrations remain usable until constituency data is configured.
+        }
+
+        $verification = DB::table('election_schedule_verifications')
+            ->where('tenant_id', $observer->tenant_id)
+            ->where('election_schedule_id', $schedule->id)
+            ->where('status', 'verified')
+            ->first(['id', 'scope_lga_ids', 'scope_ward_ids']);
+        abort_unless($verification, 422, 'Verify this election scope before assigning observers.');
+
+        $selectedIds = DB::table('election_schedule_verification_constituencies')
+            ->where('election_schedule_verification_id', $verification->id)
+            ->pluck('constituency_id');
+        $configuredConstituencies = DB::table('constituencies')
+            ->where('state_id', $observer->state_id)
+            ->where('election_id', $schedule->election_id)
+            ->where('is_active', true)
+            ->exists();
+        if ($configuredConstituencies) {
+            abort_unless($selectedIds->contains((int) $registration->constituency_id), 403, 'Re-verify this election and include the observer’s constituency in its scope.');
+        }
+
+        $wardId = (int) $pollingUnit->ward_id;
+        $scopeLgaIds = is_array($verification->scope_lga_ids)
+            ? $verification->scope_lga_ids
+            : (json_decode($verification->scope_lga_ids ?? '[]', true) ?: []);
+        $scopeWardIds = is_array($verification->scope_ward_ids)
+            ? $verification->scope_ward_ids
+            : (json_decode($verification->scope_ward_ids ?? '[]', true) ?: []);
+        $lgaId = (int) $pollingUnit->ward->lga_id;
+        abort_unless(empty($scopeLgaIds) || in_array($lgaId, array_map('intval', $scopeLgaIds), true), 422, 'Choose a polling unit within the verified LGA scope.');
+        abort_unless(empty($scopeWardIds) || in_array($wardId, array_map('intval', $scopeWardIds), true), 422, 'Choose a polling unit within the verified ward scope.');
+
+        $inside = DB::table('constituency_lgas as cl')
+            ->join('wards as w', 'w.lga_id', '=', 'cl.lga_id')
+            ->where('cl.constituency_id', $registration->constituency_id)
+            ->where('w.id', $wardId)
+            ->where(function ($query) use ($registration, $wardId) {
+                $query->where('cl.coverage', 'whole_lga')
+                    ->orWhereExists(function ($wards) use ($registration, $wardId) {
+                        $wards->selectRaw('1')
+                            ->from('constituency_wards as cw')
+                            ->whereColumn('cw.constituency_id', 'cl.constituency_id')
+                            ->where('cw.constituency_id', $registration->constituency_id)
+                            ->where('cw.ward_id', $wardId);
+                    });
+            })
+            ->exists();
+        abort_unless($inside, 422, 'Choose a polling unit within the observer’s registered constituency.');
+    }
+
     public function mine(Request $request)
     {
-        $assignments = ObserverAssignment::with(['pollingUnit.ward.lga.state', 'electionSchedule.election'])
+        $assignments = ObserverAssignment::with(['pollingUnit.ward.lga.state', 'electionSchedule'])
             ->where('observer_id', $request->user()->id)
             ->where('tenant_id', $request->user()->tenant_id)
             ->whereIn('status', ['pending_confirmation', 'accepted'])
@@ -119,17 +188,20 @@ class AssignmentController extends Controller
         abort_unless((int) $observer->state_id === (int) $admin->state_id, 422, 'That observer is outside your assigned state.');
         $this->assertCanManageObservers($admin, collect([$observer]));
 
-        $pollingUnit = app(GeographicScope::class)
-            ->applyToPollingUnits(PollingUnit::query(), $admin)
+        // A state admin may assign an observer to any polling unit in their
+        // state, not only the LGAs they personally administer.
+        $pollingUnit = PollingUnit::query()
+            ->whereHas('ward.lga', fn ($q) => $q->where('state_id', $admin->state_id))
             ->whereKey($data['polling_unit_id'])
-            ->firstOrFail();
-        $pollingUnit->loadMissing('ward');
-        if ($observer->lga_id !== null && (int) $observer->lga_id !== (int) $pollingUnit->ward->lga_id) {
-            throw ValidationException::withMessages(['polling_unit_id' => ['Choose a polling unit in the observer’s assigned LGA.']]);
+            ->first();
+        if (! $pollingUnit) {
+            throw ValidationException::withMessages(['polling_unit_id' => ['Choose a polling unit within your state.']]);
         }
+        $pollingUnit->loadMissing('ward');
 
         $schedule = $this->resolveAssignableSchedule($admin, (int) $data['election_schedule_id']);
         abort_unless((int) $pollingUnit->ward->lga->state_id === (int) $admin->state_id, 422, 'The polling unit is outside the election state.');
+        $this->assertConstituencyScope($observer, $pollingUnit, $schedule);
 
         if ((int) ($observer->contestant_registration_id ?? 0) > 0) {
             $registered = DB::table('contestant_registrations')
@@ -262,8 +334,9 @@ class AssignmentController extends Controller
             throw ValidationException::withMessages(['assignments' => ['All observers must belong to your state.']]);
         }
 
-        if ($observers->contains(fn (User $observer) => (int) ($observer->contestant_registration_id ?? 0) > 0)) {
+        foreach ($observers->filter(fn (User $observer) => (int) ($observer->contestant_registration_id ?? 0) > 0) as $observer) {
             $registered = DB::table('contestant_registrations')
+                ->where('id', $observer->contestant_registration_id)
                 ->where('tenant_id', $admin->tenant_id)
                 ->where('state_id', $admin->state_id)
                 ->where('election_id', $schedule->election_id)
@@ -271,17 +344,17 @@ class AssignmentController extends Controller
                 ->where('election_type', $schedule->type)
                 ->where('status', 'active')
                 ->where('payment_status', 'confirmed')
-                ->first();
+                ->exists();
 
-            if ($observers->contains(fn (User $observer) => (int) ($observer->contestant_registration_id ?? 0) > 0 && (! $registered || (int) $observer->contestant_registration_id !== (int) $registered->id))) {
-                throw ValidationException::withMessages(['assignments' => ['One or more observers belong to a different paid contestant registration.']]);
+            if (! $registered) {
+                throw ValidationException::withMessages(['assignments' => ['One or more observers are not linked to an active paid registration for this election.']]);
             }
         }
 
         $this->assertCanManageObservers($admin, $observers);
 
-        $pollingUnits = app(GeographicScope::class)
-            ->applyToPollingUnits(PollingUnit::query(), $admin)
+        $pollingUnits = PollingUnit::query()
+            ->whereHas('ward.lga', fn ($q) => $q->where('state_id', $admin->state_id))
             ->with('ward')
             ->whereIn('polling_units.id', collect($data['assignments'])->pluck('polling_unit_id')->unique())
             ->get()
@@ -289,15 +362,13 @@ class AssignmentController extends Controller
 
         $requestedUnitIds = collect($data['assignments'])->pluck('polling_unit_id')->unique();
         if ($requestedUnitIds->diff($pollingUnits->keys())->isNotEmpty()) {
-            throw ValidationException::withMessages(['assignments' => ['One or more polling units are outside your assigned area.']]);
+            throw ValidationException::withMessages(['assignments' => ['One or more polling units are outside your state.']]);
         }
 
         foreach ($data['assignments'] as $row) {
             $observer = $observers[$row['user_id']];
             $pollingUnit = $pollingUnits[$row['polling_unit_id']];
-            if ($observer->lga_id !== null && (int) $observer->lga_id !== (int) $pollingUnit->ward->lga_id) {
-                throw ValidationException::withMessages(['assignments' => ['Each observer must be assigned to a polling unit in their LGA.']]);
-            }
+            $this->assertConstituencyScope($observer, $pollingUnit, $schedule);
         }
 
         $rows = collect($data['assignments'])->map(fn ($row) => [
@@ -340,7 +411,7 @@ class AssignmentController extends Controller
     public function respond(Request $request, string $id)
     {
         $observer = $request->user();
-        abort_unless($observer->role_type === 'observer' && $observer->status === 'active', 403);
+        abort_unless($observer->isObserverLike() && $observer->status === 'active', 403);
         $data = $request->validate(['response' => ['required', 'in:accept,decline']]);
 
         $assignment = DB::transaction(function () use ($observer, $id, $data) {

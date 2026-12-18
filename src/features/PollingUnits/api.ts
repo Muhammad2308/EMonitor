@@ -85,6 +85,7 @@ export interface PollingUnitQueryParams {
   per_page?: number;
   all?: boolean;
   state_id?: number;
+  for_observer_assignment?: boolean;
 }
 
 export interface PaginatedResponse<T> {
@@ -116,8 +117,8 @@ export const geographyAPI = {
     api.get('/geography/polling-units/stats'),
   states: (): Promise<{ id: number; name: string; iso_code?: string }[]> =>
     api.get('/geography/states'),
-  lgas: (): Promise<GeoLga[]> =>
-    api.get('/geography/lgas'),
+  lgas: (params?: { for_observer_assignment?: boolean; state_id?: number }): Promise<GeoLga[]> =>
+    api.get('/geography/lgas', { params }),
   wards: (lgaId?: number): Promise<GeoWard[]> =>
     api.get('/geography/wards', { params: lgaId ? { lga_id: lgaId } : undefined }),
   pollingUnits: (params?: PollingUnitQueryParams): Promise<PaginatedResponse<GeoPollingUnit>> =>

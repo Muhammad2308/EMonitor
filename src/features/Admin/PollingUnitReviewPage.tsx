@@ -31,6 +31,7 @@ import 'leaflet/dist/leaflet.css';
 import AdminLayout from '../../components/Layout/AdminLayout';
 import { Alert, Badge, Button, ImageLightbox } from '../../components/UI';
 import { formatDateTime, getRelativeTime } from '../../utils/formatting';
+import { useAuthStore } from '../../store/useAuthStore';
 import { observerAssignmentsAPI, usersAPI, type AdminUser } from './api';
 import api from '../../api';
 import {
@@ -155,7 +156,7 @@ const AssignmentModal: React.FC<AssignmentModalProps> = ({ pu, onClose, onSucces
   const observersQuery = useQuery({
     queryKey: ['polling-unit-assignment-observers', observerSearch],
     queryFn: () => usersAPI.list({
-      role: 'observer',
+      role: 'observer,party_agent,lga_agent,ward_agent',
       status: 'active',
       search: observerSearch.trim() || undefined,
       limit: 100,
@@ -879,6 +880,7 @@ export const PollingUnitReviewPage: React.FC<PollingUnitReviewPageProps> = ({
   submissionsOnly = false,
 }) => {
   const queryClient = useQueryClient();
+  const user = useAuthStore((state) => state.user);
   const [searchParams, setSearchParams] = useSearchParams();
   const reviewParam = searchParams.get('review');
   const [activeTab, setActiveTab] = useState<'registry' | 'submissions'>(initialTab);
@@ -896,10 +898,11 @@ export const PollingUnitReviewPage: React.FC<PollingUnitReviewPageProps> = ({
   const [subStatus, setSubStatus] = useState<SubmissionStatus>('pending');
   const [reviewing, setReviewing] = useState<PollingUnitSubmission | null>(null);
   const [reviewNotice, setReviewNotice] = useState<string | null>(null);
+  const reviewScopeKey = [user?.id, user?.role_type ?? user?.role, user?.state_id];
 
   // Stats query
   const statsQuery = useQuery({
-    queryKey: ['geography', 'pu-stats'],
+    queryKey: ['geography', 'pu-stats', ...reviewScopeKey],
     queryFn: () => geographyAPI.stats(),
   });
   const stats = statsQuery.data;
@@ -934,7 +937,7 @@ export const PollingUnitReviewPage: React.FC<PollingUnitReviewPageProps> = ({
 
   // Submissions list query
   const submissionsQuery = useQuery({
-    queryKey: ['admin', 'pu-submissions', subStatus],
+    queryKey: ['admin', 'pu-submissions', ...reviewScopeKey, subStatus],
     queryFn: () => pollingUnitSubmissionsAPI.list(subStatus),
     enabled: activeTab === 'submissions',
     refetchInterval: 60_000,

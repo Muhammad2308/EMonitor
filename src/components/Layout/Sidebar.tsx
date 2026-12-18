@@ -21,10 +21,11 @@ const Sidebar: React.FC = () => {
 
   const isSuperAdmin = user?.role === 'cybernet_superadmin' || user?.role_type === 'cybernet_superadmin';
   const navList = isSuperAdmin ? superAdminNavItems : stateAdminNavItems;
+  const reviewScopeKey = [user?.id, user?.role_type ?? user?.role, user?.state_id];
 
   // Pending observer evidence awaiting verification — drives the Polling Units badge.
   const statsQuery = useQuery({
-    queryKey: ['geography', 'pu-stats'],
+    queryKey: ['geography', 'pu-stats', ...reviewScopeKey],
     queryFn: () => geographyAPI.stats(),
     refetchInterval: 60_000,
     enabled: !isSuperAdmin && user !== null,

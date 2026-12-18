@@ -77,7 +77,7 @@ export const ObserverSettingsPage: React.FC = () => {
               <p className="mt-1 text-sm leading-5 text-slate-300">
                 ElectWatch requests location only for a field task you start. You can stop sharing from the live session at any time. No background location collection is used by these settings.
               </p>
-              <Link to="/election-monitoring" className="mt-3 inline-flex min-h-10 items-center rounded-lg bg-white/10 px-3 text-sm font-bold text-white hover:bg-white/15">
+              <Link to="/checkin" className="mt-3 inline-flex min-h-10 items-center rounded-lg bg-white/10 px-3 text-sm font-bold text-white hover:bg-white/15">
                 Review live-session controls
               </Link>
             </div>
@@ -111,19 +111,19 @@ export const ObserverSettingsPage: React.FC = () => {
           <p className="text-xs font-bold uppercase tracking-widest text-blue-700 dark:text-blue-300">Map privacy</p>
           <h2 className="mt-1 text-lg font-black">Movement trail</h2>
           <p className="mt-2 text-sm leading-5 text-slate-600 dark:text-slate-300">
-            The service map can draw your movement during the time you keep the map open. This optional trail stays on this device and is cleared when you leave the map; it is not sent to an administrator.
+            The Check-In map can draw your movement while it is open. This optional trail stays on this device and is cleared when you leave the page; it is not sent to an administrator.
           </p>
           <div className="mt-3">
             <SettingToggle
               icon={MapPin}
-              title="Draw my on-device trail while the map is open"
-              description="Location is still requested only after you start tracking on the map."
+              title="Draw my on-device trail while Check-In is open"
+              description="Location is still requested only after you start tracking on Check-In."
               checked={preferences.keepLocalMovementTrail}
               onChange={() => persist({ ...preferences, keepLocalMovementTrail: !preferences.keepLocalMovementTrail })}
             />
           </div>
-          <Link to="/observer/map" className="mt-2 inline-flex min-h-10 items-center text-sm font-bold text-blue-700 underline-offset-4 hover:underline dark:text-blue-300">
-            Open service map
+          <Link to="/checkin" className="mt-2 inline-flex min-h-10 items-center text-sm font-bold text-blue-700 underline-offset-4 hover:underline dark:text-blue-300">
+            Open Check-In map
           </Link>
         </section>
 

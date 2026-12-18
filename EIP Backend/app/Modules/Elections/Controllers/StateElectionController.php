@@ -221,6 +221,26 @@ class StateElectionController extends Controller
             ->where('election_schedule_id', $id)
             ->first();
 
+        $constituencies = DB::table('constituencies as c')
+            ->where('c.state_id', $admin->state_id)
+            ->where('c.election_id', $schedule->election_id)
+            ->where('c.is_active', true)
+            ->orderBy('c.name')
+            ->get(['c.id', 'c.code', 'c.name'])
+            ->map(function ($constituency) {
+                $constituency->lgas = DB::table('constituency_lgas as cl')
+                    ->join('lgas as l', 'l.id', '=', 'cl.lga_id')
+                    ->where('cl.constituency_id', $constituency->id)
+                    ->orderBy('l.name')
+                    ->get(['l.id', 'l.name', 'cl.coverage']);
+
+                return $constituency;
+            });
+
+        $selectedConstituencyIds = $verification
+            ? $verification->constituencies()->pluck('constituencies.id')->map(fn ($value) => (int) $value)->all()
+            : [];
+
         return response()->json([
             'data' => [
                 'schedule' => $schedule,
@@ -230,7 +250,9 @@ class StateElectionController extends Controller
                     'verified_at' => $verification->verified_at,
                     'scope_lga_ids' => $verification->scope_lga_ids ?? [],
                     'scope_ward_ids' => $verification->scope_ward_ids ?? [],
+                    'constituency_ids' => $selectedConstituencyIds,
                 ] : null,
+                'constituencies' => $constituencies,
                 'lgas' => $lgas,
                 'totals' => [
                     'lgas' => $lgas->count(),
@@ -251,8 +273,28 @@ class StateElectionController extends Controller
             'lga_ids.*' => ['integer'],
             'ward_ids' => ['array'],
             'ward_ids.*' => ['integer'],
+            'constituency_ids' => ['sometimes', 'array'],
+            'constituency_ids.*' => ['integer', 'distinct'],
             'note' => ['nullable', 'string', 'max:1000'],
         ]);
+
+        $availableConstituencyIds = DB::table('constituencies')
+            ->where('state_id', $admin->state_id)
+            ->where('election_id', $schedule->election_id)
+            ->where('is_active', true)
+            ->pluck('id');
+
+        $constituencyIds = collect($data['constituency_ids'] ?? [])->map(fn ($value) => (int) $value)->unique()->values();
+        if ($constituencyIds->diff($availableConstituencyIds->map(fn ($value) => (int) $value))->isNotEmpty()) {
+            throw ValidationException::withMessages([
+                'constituency_ids' => ['Select only active constituencies for this election and state.'],
+            ]);
+        }
+        if ($availableConstituencyIds->isNotEmpty() && $constituencyIds->isEmpty()) {
+            throw ValidationException::withMessages([
+                'constituency_ids' => ['Select at least one constituency for this election.'],
+            ]);
+        }
 
         $allowedLgaIds = app(GeographicScope::class)->applyToLgas(Lga::query(), $admin)
             ->where('state_id', $admin->state_id)
@@ -284,7 +326,7 @@ class StateElectionController extends Controller
             ]);
         }
 
-        $verification = DB::transaction(function () use ($admin, $id, $lgaIds, $wardIds, $data) {
+        $verification = DB::transaction(function () use ($admin, $id, $lgaIds, $wardIds, $constituencyIds, $data) {
             $existing = ElectionScheduleVerification::query()
                 ->where('tenant_id', $admin->tenant_id)
                 ->where('election_schedule_id', $id)
@@ -308,17 +350,21 @@ class StateElectionController extends Controller
 
             if ($existing) {
                 $existing->forceFill($attributes)->save();
-
-                return $existing;
+                $verification = $existing;
+            } else {
+                $verification = ElectionScheduleVerification::query()->create($attributes);
             }
 
-            return ElectionScheduleVerification::query()->create($attributes);
+            $verification->constituencies()->sync($constituencyIds->all());
+
+            return $verification;
         });
 
         ActivityLog::record('election.verified', 'election_schedule', (string) $id, [], [
             'status' => 'verified',
             'lga_ids' => $lgaIds->all(),
             'ward_ids' => $wardIds->all(),
+            'constituency_ids' => $constituencyIds->all(),
         ]);
 
         if ($admin->role_type === 'state_master_admin') {
@@ -339,6 +385,7 @@ class StateElectionController extends Controller
             'status' => $verification->status,
             'scope_lga_ids' => $verification->scope_lga_ids ?? [],
             'scope_ward_ids' => $verification->scope_ward_ids ?? [],
+            'constituency_ids' => $verification->constituencies()->pluck('constituencies.id')->map(fn ($value) => (int) $value)->all(),
             'verified_at' => $verification->verified_at,
         ]]);
     }

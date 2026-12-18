@@ -12,6 +12,7 @@ import {
   Landmark,
   ClipboardCheck,
   ClipboardList,
+  BarChart3,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -36,6 +37,7 @@ export const stateAdminNavItems: NavItem[] = [
   { id: 'map', label: 'Live Map', shortLabel: 'Map', icon: Map, href: '/admin/map' },
   { id: 'polling-units', label: 'Polling Units', shortLabel: 'PUs', icon: MapPinned, href: '/admin/polling-units' },
   { id: 'location-reviews', label: 'Location Reviews', shortLabel: 'Reviews', icon: ClipboardCheck, href: '/admin/polling-unit-submissions' },
+  { id: 'results', label: 'Results (EC08)', shortLabel: 'Results', icon: BarChart3, href: '/admin/results' },
 ];
 
 // Backwards compatibility alias

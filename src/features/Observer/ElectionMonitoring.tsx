@@ -19,10 +19,21 @@ const MAX_RECORDING_SECONDS = 30;
 
 function errorMessage(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'response' in error) {
-    const response = (error as { response?: { data?: { message?: string } } }).response;
+    const response = (error as { response?: { data?: { message?: string; errors?: Record<string, string[]> } } }).response;
+    const firstFieldError = response?.data?.errors
+      ? Object.values(response.data.errors).flat()[0]
+      : undefined;
+    if (firstFieldError) return firstFieldError;
     if (response?.data?.message) return response.data.message;
   }
   return error instanceof Error ? error.message : 'The request could not be completed.';
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024 * 100) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function extensionFor(mimeType: string, type: 'audio' | 'video'): string {
@@ -291,6 +302,10 @@ export const ElectionMonitoring: React.FC<{ embedded?: boolean }> = ({ embedded 
   const attachImage = (file?: File) => {
     setMediaError('');
     if (!file) return;
+    if (file.size === 0) {
+      setMediaError('The selected image file is empty. Choose a valid image.');
+      return;
+    }
     if (file.size > MAX_MEDIA_BYTES) {
       setMediaError('Choose an image smaller than 20 MB.');
       return;
@@ -306,11 +321,11 @@ export const ElectionMonitoring: React.FC<{ embedded?: boolean }> = ({ embedded 
         const form = new FormData();
         form.append('incident_id', id);
         form.append('type', attachment.type);
-        form.append('file', attachment.file);
+        form.append('file', attachment.file, attachment.file.name);
         await api.post('/incidents/media', form, { headers: { 'Content-Type': 'multipart/form-data' } });
         setUploaded((current) => [...current, attachment.type]);
-      } catch {
-        failed.push(attachment.type);
+      } catch (uploadError) {
+        failed.push(`${attachment.type} (${errorMessage(uploadError)})`);
       }
     }
     return failed;
@@ -562,7 +577,7 @@ export const ElectionMonitoring: React.FC<{ embedded?: boolean }> = ({ embedded 
                 <ul className="mt-3 space-y-2">
                   {attachments.map(({ type, file }) => (
                     <li key={type} className="flex items-center justify-between gap-3 rounded-lg bg-slate-950 px-3 py-2 text-sm text-slate-300">
-                      <span>{type} · {file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB {uploaded.includes(type) ? '· uploaded' : ''}</span>
+                      <span>{type} · {file.name} · {formatFileSize(file.size)} {uploaded.includes(type) ? '· uploaded' : ''}</span>
                       <button type="button" aria-label={`Remove ${type}`} onClick={() => { setAttachments((items) => items.filter((item) => item.type !== type)); setUploaded((items) => items.filter((item) => item !== type)); }} className="text-slate-500 hover:text-white">Remove</button>
                     </li>
                   ))}

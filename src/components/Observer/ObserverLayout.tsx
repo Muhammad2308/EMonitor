@@ -15,6 +15,7 @@ import {
   MapPin,
   Radio,
   RefreshCw,
+  ScrollText,
   Settings,
   ShieldCheck,
 } from 'lucide-react';
@@ -39,6 +40,7 @@ const OBSERVER_NAV = [
   { id: 'notifications', label: 'Inbox', shortLabel: 'Inbox', icon: Bell, href: '/observer/notifications' },
   { id: 'reports', label: 'My Reports', shortLabel: 'Reports', icon: FileText, href: '/observer/reports' },
   { id: 'verify', label: 'Verify PU Location', shortLabel: 'Verify', icon: Crosshair, href: '/register-polling-unit' },
+  { id: 'submit-result', label: 'Submit Result (EC08)', shortLabel: 'Result', icon: ScrollText, href: '/submit-result' },
   { id: 'checkin', label: 'Check-In', shortLabel: 'Check-In', icon: LocateFixed, href: '/checkin' },
   { id: 'settings', label: 'Settings & Privacy', shortLabel: 'Settings', icon: Settings, href: '/observer/settings' },
   { id: 'help', label: 'Help & Troubleshooting', shortLabel: 'Help', icon: CircleHelp, href: '/observer/help' },

@@ -1,7 +1,7 @@
 import React, { lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from './store/useAuthStore';
-import { isAdminRole, homeRouteForRole } from './utils/roles';
+import { isAdminRole, isObserverRole, homeRouteForRole } from './utils/roles';
 import { Login } from './features/Auth/Login';
 import { Dashboard } from './features/Dashboard/Dashboard';
 import { CheckIn } from './features/Tracking/CheckIn';
@@ -15,7 +15,9 @@ const IncidentsPage = lazy(() => import('./features/Admin/IncidentsPage'));
 const AssignmentsPage = lazy(() => import('./features/Admin/AssignmentsPage'));
 const MapView = lazy(() => import('./features/Admin/MapView'));
 const PollingUnitReviewPage = lazy(() => import('./features/Admin/PollingUnitReviewPage'));
+const ResultsPage = lazy(() => import('./features/Admin/ResultsPage'));
 const RegisterPollingUnit = lazy(() => import('./features/PollingUnits/RegisterPollingUnit'));
+const SubmitResult = lazy(() => import('./features/Results/SubmitResult'));
 const InstallInvitationPage = lazy(() => import('./features/Observer/InstallInvitationPage').then((module) => ({ default: module.InstallInvitationPage })));
 const ObserverNotificationsPage = lazy(() => import('./features/Observer/ObserverNotificationsPage').then((module) => ({ default: module.ObserverNotificationsPage })));
 const ObserverReportsPage = lazy(() => import('./features/Observer/ObserverReportsPage').then((module) => ({ default: module.ObserverReportsPage })));
@@ -35,7 +37,7 @@ const ObserverRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const location = useLocation();
   if (!isAuthenticated) return <Navigate to="/login" state={{ from: location }} replace />;
   if (user?.must_change_password) return <Navigate to="/change-initial-password" replace />;
-  if (role !== 'observer') return <Navigate to={homeRouteForRole(role)} replace />;
+  if (!isObserverRole(role)) return <Navigate to={homeRouteForRole(role)} replace />;
   return <>{children}</>;
 };
 
@@ -91,6 +93,7 @@ const App: React.FC = () => {
             <Route path="/assignment" element={<ObserverRoute><AssignmentDetails /></ObserverRoute>} />
             <Route path="/election-monitoring" element={<ObserverRoute><Navigate to="/checkin" replace /></ObserverRoute>} />
             <Route path="/register-polling-unit" element={<ObserverRoute><RegisterPollingUnit /></ObserverRoute>} />
+            <Route path="/submit-result" element={<ObserverRoute><SubmitResult /></ObserverRoute>} />
             <Route path="/observer/elections" element={<ObserverRoute><Navigate to="/assignment" replace /></ObserverRoute>} />
             <Route path="/observer/map" element={<ObserverRoute><Navigate to="/checkin" replace /></ObserverRoute>} />
             <Route path="/observer/notifications" element={<ObserverRoute><ObserverNotificationsPage /></ObserverRoute>} />
@@ -109,6 +112,10 @@ const App: React.FC = () => {
             <Route
               path="/admin/polling-unit-submissions"
               element={<StateAdminRoute><PollingUnitReviewPage initialTab="submissions" submissionsOnly /></StateAdminRoute>}
+            />
+            <Route
+              path="/admin/results"
+              element={<StateAdminRoute><ResultsPage /></StateAdminRoute>}
             />
             {/* Superadmin Sovereign vs State Situation Room Polling Units */}
             <Route

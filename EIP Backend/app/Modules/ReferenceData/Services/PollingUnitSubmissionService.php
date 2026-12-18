@@ -83,7 +83,7 @@ class PollingUnitSubmissionService
             $pollingUnit = PollingUnit::with('ward.lga')->findOrFail($data['polling_unit_id']);
             $this->assertInState($observer, $pollingUnit->ward?->lga?->state_id, 'polling_unit_id');
 
-            if ($observer->role_type === 'observer') {
+            if ($observer->isObserverLike()) {
                 $activeAssignment = $this->findActiveAcceptedAssignment($observer, $pollingUnit->id);
 
                 if (!$activeAssignment) {
@@ -115,7 +115,7 @@ class PollingUnitSubmissionService
                 throw new ConflictHttpException('You already have a pending submission for this polling unit.');
             }
         } else {
-            if ($observer->role_type === 'observer') {
+            if ($observer->isObserverLike()) {
                 throw ValidationException::withMessages([
                     'submission_type' => ['Observers may verify only an existing polling unit assigned for a registered election.'],
                 ]);

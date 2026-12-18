@@ -52,7 +52,7 @@ export const NextElectionCard: React.FC<{ election: UpcomingElection }> = ({ ele
         </div>
         <button
           type="button"
-          onClick={() => navigate('/observer/elections')}
+          onClick={() => navigate('/assignment')}
           className="shrink-0 rounded-lg px-1 py-1 text-sm font-bold text-white underline decoration-blue-200/70 underline-offset-4 transition-colors hover:text-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           Switch

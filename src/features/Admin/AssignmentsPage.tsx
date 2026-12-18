@@ -15,6 +15,7 @@ import {
     type ObserverAssignment,
 } from './api';
 import { useAuthStore } from '../../store/useAuthStore';
+import { isObserverRole } from '../../utils/roles';
 
 const pageSize = 20;
 
@@ -59,7 +60,7 @@ const AssignmentDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     const observers = useQuery({
         queryKey: ['admin', 'assignment-observers', observerSearch],
         queryFn: () => usersAPI.list({
-            role: 'observer',
+            role: 'observer,party_agent,lga_agent,ward_agent',
             status: 'active',
             search: observerSearch.trim() || undefined,
             limit: 50,
@@ -280,7 +281,7 @@ const AssignUnitDialog: React.FC<{
     const observers = useQuery({
         queryKey: ['admin', 'assignment-observers', observerSearch],
         queryFn: () => usersAPI.list({
-            role: 'observer',
+            role: 'observer,party_agent,lga_agent,ward_agent',
             status: 'active',
             search: observerSearch.trim() || undefined,
             limit: 50,
@@ -349,6 +350,7 @@ const AssignUnitDialog: React.FC<{
 const AssignObserverDialog: React.FC<{ observer: AdminUser; onClose: () => void }> = ({ observer, onClose }) => {
     const queryClient = useQueryClient();
     const [unitSearch, setUnitSearch] = useState('');
+    const [unitLgaId, setUnitLgaId] = useState('');
     const [pollingUnitId, setPollingUnitId] = useState('');
     const [scheduleId, setScheduleId] = useState('');
     const [error, setError] = useState<string | null>(null);
@@ -360,14 +362,21 @@ const AssignObserverDialog: React.FC<{ observer: AdminUser; onClose: () => void 
     const scheduleOptions = schedules.data?.data ?? [];
     const selectedSchedule = scheduleOptions.find((schedule) => String(schedule.id) === scheduleId);
 
+    const lgaOptions = useQuery({
+        queryKey: ['state-admin', 'assignment-lgas'],
+        queryFn: () => geographyAPI.lgas({ for_observer_assignment: true }),
+    });
+
+    const canQueryUnits = unitSearch.trim().length >= 2 || Boolean(unitLgaId);
     const pollingUnits = useQuery({
-        queryKey: ['admin', 'assignment-polling-units', observer.lga_id ?? 'state', unitSearch],
+        queryKey: ['admin', 'assignment-polling-units', 'state', unitLgaId || 'all', unitSearch],
         queryFn: () => geographyAPI.pollingUnits({
             all: true,
             search: unitSearch.trim() || undefined,
-            lga_id: observer.lga_id ?? undefined,
+            lga_id: unitLgaId ? Number(unitLgaId) : undefined,
+            for_observer_assignment: true,
         }),
-        enabled: unitSearch.trim().length >= 2,
+        enabled: canQueryUnits,
     });
 
     const create = useMutation({
@@ -406,7 +415,6 @@ const AssignObserverDialog: React.FC<{ observer: AdminUser; onClose: () => void 
                 <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm dark:border-slate-700 dark:bg-slate-950">
                     <p className="font-semibold text-slate-900 dark:text-slate-100">{observer.name}</p>
                     <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">{observer.email}{observer.lga_name ? ` · ${observer.lga_name} LGA` : ''}</p>
-                    {observer.lga_name && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Polling units are limited to {observer.lga_name} LGA.</p>}
                 </div>
 
                 {error && <p role="alert" className="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-100">{error}</p>}
@@ -439,16 +447,25 @@ const AssignObserverDialog: React.FC<{ observer: AdminUser; onClose: () => void 
                     </div>
 
                     <div>
+                        <label htmlFor="assign-observer-unit-lga" className="mb-1.5 block text-sm font-semibold text-slate-800 dark:text-slate-200">Local Government Area</label>
+                        <select id="assign-observer-unit-lga" value={unitLgaId} onChange={(event) => { setUnitLgaId(event.target.value); setPollingUnitId(''); }} disabled={lgaOptions.isLoading} className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-white">
+                            <option value="">{lgaOptions.isLoading ? 'Loading LGAs…' : 'All LGAs in the state'}</option>
+                            {(lgaOptions.data ?? []).map((lga) => <option key={lga.id} value={lga.id}>{lga.name}</option>)}
+                        </select>
+                        {lgaOptions.isError && <p role="alert" className="mt-1 text-xs text-rose-700 dark:text-rose-300">LGAs could not be loaded. Check your connection and try again.</p>}
+                    </div>
+
+                    <div>
                         <label htmlFor="assign-observer-unit-search" className="mb-1.5 block text-sm font-semibold text-slate-800 dark:text-slate-200">Polling unit</label>
                         <div className="flex flex-col gap-2 sm:flex-row">
-                            <input id="assign-observer-unit-search" type="search" value={unitSearch} onChange={(event) => { setUnitSearch(event.target.value); setPollingUnitId(''); }} placeholder={observer.lga_name ? `Search polling units in ${observer.lga_name}` : 'Search by name or code'} className="min-h-11 flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white" />
-                            <select required aria-label="Choose polling unit" value={pollingUnitId} onChange={(event) => setPollingUnitId(event.target.value)} disabled={unitSearch.trim().length < 2 || pollingUnits.isLoading || pollingUnits.isError} className="min-h-11 flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white">
-                                <option value="">{unitSearch.trim().length < 2 ? 'Enter at least 2 characters to search' : pollingUnits.isLoading ? 'Searching polling units…' : 'Select a polling unit'}</option>
+                            <input id="assign-observer-unit-search" type="search" value={unitSearch} onChange={(event) => { setUnitSearch(event.target.value); setPollingUnitId(''); }} placeholder="Search by name or code" className="min-h-11 flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white" />
+                            <select required aria-label="Choose polling unit" value={pollingUnitId} onChange={(event) => setPollingUnitId(event.target.value)} disabled={!canQueryUnits || pollingUnits.isLoading || pollingUnits.isError} className="min-h-11 flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white">
+                                <option value="">{!canQueryUnits ? 'Pick an LGA or type 2+ characters' : pollingUnits.isLoading ? 'Searching polling units…' : 'Select a polling unit'}</option>
                                 {units.map((unit) => <option key={unit.id} value={unit.id}>{unit.pu_code} · {unit.name}</option>)}
                             </select>
                         </div>
                         {pollingUnits.isError && <p role="alert" className="mt-1 text-xs text-rose-700 dark:text-rose-300">Polling units could not be loaded. Check your connection and try again.</p>}
-                        {pollingUnits.isSuccess && units.length === 0 && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">No polling units match this search{observer.lga_name ? ` in ${observer.lga_name}` : ''}.</p>}
+                        {pollingUnits.isSuccess && units.length === 0 && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">No polling units match this filter.</p>}
                     </div>
 
                     {selectedUnit && (
@@ -645,7 +662,7 @@ const humanize = (value: string | null | undefined) =>
     value ? value.replaceAll('_', ' ').replace(/\b\w/g, (char) => char.toUpperCase()) : '';
 
 const roleStyle = (role: string | null | undefined) => {
-    if (role === 'observer') return 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-200';
+    if (isObserverRole(role)) return 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-200';
     if (role === 'state_admin') return 'border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-900 dark:bg-indigo-950/50 dark:text-indigo-200';
     if (role === 'state_master_admin' || role === 'national_master_admin') return 'border-purple-200 bg-purple-50 text-purple-800 dark:border-purple-900 dark:bg-purple-950/50 dark:text-purple-200';
     return 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200';
@@ -658,7 +675,7 @@ const userStatusStyle = (status: string) => {
 };
 
 /** Non-observer accounts (admins) are shown dimmed and sorted below observers. */
-const isAdministrator = (person: AdminUser) => person.role !== 'observer';
+const isAdministrator = (person: AdminUser) => !isObserverRole(person.role);
 
 /**
  * Shown in the Assignments table tab in place of the empty state: a searchable
@@ -757,7 +774,7 @@ const StatePersonnelRoster: React.FC<{
                                             <td className="px-4 py-4"><span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${roleStyle(person.role)}`}>{humanize(person.role) || 'Member'}</span></td>
                                             <td className="px-4 py-4"><span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${userStatusStyle(person.status)}`}>{humanize(person.status)}</span></td>
                                             <td className="px-4 py-4">
-                                                {person.role === 'observer' && person.status === 'active' ? (
+                                                {isObserverRole(person.role) && person.status === 'active' ? (
                                                     <button type="button" onClick={() => onAssign(person)} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-blue-300 px-3 text-xs font-semibold text-blue-800 hover:bg-blue-50 dark:border-blue-800 dark:text-blue-200 dark:hover:bg-blue-950/40">
                                                         <UserPlus size={14} aria-hidden="true" /> Assign
                                                     </button>
@@ -780,7 +797,7 @@ const StatePersonnelRoster: React.FC<{
                                     <span className={`shrink-0 rounded-full border px-2 py-1 text-xs font-semibold ${userStatusStyle(person.status)}`}>{humanize(person.status)}</span>
                                 </div>
                                 <p className="mt-2"><span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${roleStyle(person.role)}`}>{humanize(person.role) || 'Member'}</span></p>
-                                {person.role === 'observer' && person.status === 'active' && (
+                                {isObserverRole(person.role) && person.status === 'active' && (
                                     <button type="button" onClick={() => onAssign(person)} className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-blue-300 text-sm font-semibold text-blue-800 hover:bg-blue-50 dark:border-blue-800 dark:text-blue-200 dark:hover:bg-blue-950/40">
                                         <UserPlus size={16} aria-hidden="true" /> Assign to election
                                     </button>

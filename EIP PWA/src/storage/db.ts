@@ -73,7 +73,13 @@ export interface IncidentMedia {
 
 export interface QueuedAction {
   id: string; // UUID
-  type: 'CREATE_INCIDENT' | 'UPLOAD_MEDIA' | 'CHECK_IN' | 'LOCATION_UPDATE' | 'POLLING_UNIT_SUBMISSION';
+  type:
+    | 'CREATE_INCIDENT'
+    | 'UPLOAD_MEDIA'
+    | 'CHECK_IN'
+    | 'LOCATION_UPDATE'
+    | 'POLLING_UNIT_SUBMISSION'
+    | 'ELECTION_RESULT_SUBMISSION';
   payload: Record<string, unknown>;
   status: 'pending' | 'syncing' | 'synced' | 'failed' | 'conflict';
   priority: number;

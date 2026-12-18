@@ -6,6 +6,7 @@ use App\Modules\Authentication\Controllers\AuthController;
 use App\Modules\Authentication\Controllers\GoogleAuthController;
 use App\Modules\ReferenceData\Controllers\GeographyController;
 use App\Modules\ReferenceData\Controllers\PollingUnitSubmissionController;
+use App\Modules\Results\Controllers\ElectionResultController;
 use App\Modules\Incidents\Controllers\IncidentController;
 use App\Modules\Observers\Controllers\CheckInController;
 use App\Modules\Observers\Controllers\LocationController;
@@ -64,6 +65,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/',        [IncidentController::class, 'index']);
             Route::post('/report', [IncidentController::class, 'store']);
             Route::post('/media',  [IncidentController::class, 'uploadMedia']);
+            Route::get('/{id}/media/{mediaId}', [IncidentController::class, 'showMedia'])->name('incidents.media.show');
             Route::get('/{id}',    [IncidentController::class, 'show']);
         });
 
@@ -81,6 +83,16 @@ Route::prefix('v1')->group(function () {
             Route::get('/{id}/photos/{photoId}', [PollingUnitSubmissionController::class, 'photo']);
             Route::post('/{id}/approve',    [PollingUnitSubmissionController::class, 'approve']);
             Route::post('/{id}/reject',     [PollingUnitSubmissionController::class, 'reject']);
+        });
+
+        // EC08 election results (observer capture → state reviewer verification + accumulation)
+        Route::prefix('election-results')->group(function () {
+            Route::get('/mine',                 [ElectionResultController::class, 'mine']);
+            Route::get('/',                     [ElectionResultController::class, 'index']);
+            Route::post('/',                    [ElectionResultController::class, 'store']);
+            Route::get('/{id}/photos/{photoId}', [ElectionResultController::class, 'photo']);
+            Route::post('/{id}/verify',         [ElectionResultController::class, 'verify']);
+            Route::post('/{id}/reject',         [ElectionResultController::class, 'reject']);
         });
 
         // Assignments

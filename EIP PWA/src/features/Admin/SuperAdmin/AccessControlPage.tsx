@@ -29,6 +29,7 @@ import {
 import AdminLayout from '../../../components/Layout/AdminLayout';
 import { usersAPI, rolesAPI, permissionsAPI, type AdminUser, type Role, type Permission } from '../api';
 import { geographyAPI, type GeoLga } from '../../PollingUnits/api';
+import { isObserverRole } from '../../../utils/roles';
 
 /* ────────────────────────────────────────────────────────────────────────────
    Shared helpers
@@ -40,10 +41,16 @@ const SYSTEM_ROLES = new Set([
   'state_master_admin',
   'state_admin',
   'observer',
+  'party_agent',
+  'lga_agent',
+  'ward_agent',
 ]);
 
 const labelize = (value: string): string =>
-  value.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  value
+    .split(/[-_]/)
+    .map((part) => (part.toLowerCase() === 'lga' ? 'LGA' : part.charAt(0).toUpperCase() + part.slice(1)))
+    .join(' ');
 
 const initialsOf = (name: string): string =>
   name
@@ -77,6 +84,12 @@ const roleBadgeClass = (role?: string | null): string => {
       return 'border-sky-500/40 bg-sky-500/15 text-sky-200';
     case 'observer':
       return 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200';
+    case 'party_agent':
+      return 'border-teal-500/40 bg-teal-500/15 text-teal-200';
+    case 'lga_agent':
+      return 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200';
+    case 'ward_agent':
+      return 'border-lime-500/40 bg-lime-500/15 text-lime-200';
     default:
       return 'border-slate-600/60 bg-slate-700/40 text-slate-300';
   }
@@ -785,7 +798,7 @@ const CreateUserModal: React.FC<{
     .filter((lga: GeoLga) => String(lga.state_id) === form.state_id)
     .map((lga) => ({ value: String(lga.id), label: lga.name }));
 
-  const needsLga = form.role === 'observer' || form.role === 'state_admin';
+  const needsLga = isObserverRole(form.role) || form.role === 'state_admin';
 
   const mutation = useMutation({
     mutationFn: () =>

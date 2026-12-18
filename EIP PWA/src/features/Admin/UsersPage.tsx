@@ -7,6 +7,7 @@ import api from '../../api';
 import { useAuthStore } from '../../store/useAuthStore';
 import { geographyAPI, type GeoLga, type GeoPollingUnit } from '../PollingUnits/api';
 import { MapPinPlus, Building2, UserX, UserCheck, CheckCircle2, Loader2, Trash2 } from 'lucide-react';
+import { isObserverRole, OBSERVER_ROLES } from '../../utils/roles';
 
 const ActionTooltip: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => {
   return (
@@ -30,6 +31,15 @@ const statusVariant: Record<string, 'success' | 'default' | 'danger'> = {
   active: 'success',
   inactive: 'default',
   suspended: 'danger',
+};
+
+/** Render a snake_case role key (e.g. lga_agent) as a human label. */
+const formatRoleLabel = (role?: string | null): string => {
+  if (!role) return '—';
+  return role
+    .split('_')
+    .map((part) => (part.toLowerCase() === 'lga' ? 'LGA' : part.charAt(0).toUpperCase() + part.slice(1)))
+    .join(' ');
 };
 
 export const UsersPage: React.FC = () => {
@@ -58,13 +68,13 @@ export const UsersPage: React.FC = () => {
   });
 
   const list = users.data?.data ?? [];
-  const stateAdminRoles = ['observer', 'state_admin', 'state_master_admin'];
+  const stateAdminRoles = [...OBSERVER_ROLES, 'state_admin', 'state_master_admin'];
   const creatableRoles = (roles.data?.data ?? []).filter((r) => {
-    if (currentRole === 'state_admin') return r.name === 'observer';
+    if (currentRole === 'state_admin') return OBSERVER_ROLES.includes(r.name);
     if (currentRole === 'state_master_admin') return stateAdminRoles.includes(r.name);
     return true;
   });
-  const visibleRoles = isStateAdmin ? (roles.data?.data ?? []).filter((r) => r.name === 'observer') : roles.data?.data ?? [];
+  const visibleRoles = isStateAdmin ? (roles.data?.data ?? []).filter((r) => OBSERVER_ROLES.includes(r.name)) : roles.data?.data ?? [];
   const stateName = currentUser?.state_name ?? 'your state';
   const totalUsers = users.data?.meta?.total ?? users.data?.total ?? list.length;
   const currentPage = users.data?.meta?.current_page ?? users.data?.current_page ?? page;
@@ -82,7 +92,7 @@ export const UsersPage: React.FC = () => {
               {isStateScoped ? `Manage observers and assignments in ${stateName}.` : 'Manage field observers, supervisors, and their roles.'}
             </p>
           </div>
-          <Button onClick={() => setShowCreate(true)} className="w-full sm:w-auto" style={{ padding: '12px 24px', fontSize: '15px', fontWeight: 'bold' }}>+ {isStateAdmin ? 'Add Observer' : 'New User'}</Button>
+          <Button onClick={() => setShowCreate(true)} className="w-full sm:w-auto" style={{ padding: '12px 24px', fontSize: '15px', fontWeight: 'bold' }}>+ {isStateAdmin ? 'Add Field Agent' : 'New User'}</Button>
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_180px_180px_200px]">
@@ -99,9 +109,9 @@ export const UsersPage: React.FC = () => {
             className="rounded-xl border border-slate-700/50 bg-slate-800/60 text-white focus:outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/50 transition-all cursor-pointer"
             style={{ padding: '14px 20px', fontSize: '15px', minWidth: '200px' }}
           >
-            <option value="">{isStateAdmin ? 'All observers' : 'All roles'}</option>
+            <option value="">{isStateAdmin ? 'All field agents' : 'All roles'}</option>
             {visibleRoles.map((r) => (
-              <option key={r.id} value={r.name}>{r.name}</option>
+              <option key={r.id} value={r.name}>{formatRoleLabel(r.name)}</option>
             ))}
           </select>
           <select
@@ -155,7 +165,7 @@ export const UsersPage: React.FC = () => {
                   <td className="text-slate-300 font-medium" style={{ padding: '20px 24px', fontSize: '14px' }}>{u.email}</td>
                   <td className="text-slate-300 font-medium capitalize" style={{ padding: '20px 24px', fontSize: '14px' }}>{u.state_name ?? '—'}</td>
                   <td className="text-slate-300 font-medium capitalize" style={{ padding: '20px 24px', fontSize: '14px' }}>{u.lga_name ?? '—'}</td>
-                  <td className="text-slate-300 font-medium capitalize" style={{ padding: '20px 24px', fontSize: '14px' }}>{u.role ?? '—'}</td>
+                  <td className="text-slate-300 font-medium" style={{ padding: '20px 24px', fontSize: '14px' }}>{formatRoleLabel(u.role)}</td>
                   <td className="text-slate-300 font-bold" style={{ padding: '20px 24px', fontSize: '15px' }}>{u.incidents_count ?? 0}</td>
                   <td style={{ padding: '20px 24px' }}>
                     <Badge variant={statusVariant[u.status] ?? 'default'}>{u.status}</Badge>
@@ -175,7 +185,7 @@ export const UsersPage: React.FC = () => {
                           </button>
                         </ActionTooltip>
                       )}
-                      {(currentRole === 'state_master_admin' || currentRole === 'state_admin') && u.role === 'observer' && (
+                      {(currentRole === 'state_master_admin' || currentRole === 'state_admin') && isObserverRole(u.role) && (
                         (u.assignments_count ?? 0) === 0 ? (
                           <ActionTooltip label="Assign polling unit">
                             <button
@@ -609,10 +619,10 @@ const CreateUserModal: React.FC<{
   });
 
   const stateList = Array.isArray(states.data) ? states.data : (states.data as any)?.data || [];
-  const needsLga = form.role === 'observer' || form.role === 'state_admin';
+  const needsLga = isObserverRole(form.role) || form.role === 'state_admin';
   const lgas = useQuery({
     queryKey: ['admin-user-create', 'lgas', form.state_id, form.role],
-    queryFn: () => api.get<any[]>('/geography/lgas', { params: { state_id: form.state_id, for_observer_assignment: form.role === 'observer' ? 1 : undefined } }),
+    queryFn: () => api.get<any[]>('/geography/lgas', { params: { state_id: form.state_id, for_observer_assignment: isObserverRole(form.role) ? 1 : undefined } }),
     enabled: needsLga && Boolean(form.state_id),
   });
   const lgaList = Array.isArray(lgas.data) ? lgas.data : (lgas.data as any)?.data ?? [];
@@ -622,13 +632,13 @@ const CreateUserModal: React.FC<{
       (await api.get<{ data: any[] }>('/elections/upcoming', {
         params: { assignable: 1 },
       })).data ?? [],
-    enabled: form.role === 'observer' && Boolean(form.state_id),
+    enabled: isObserverRole(form.role) && Boolean(form.state_id),
   });
   const eligibleElections = (elections.data ?? []).filter((item: any) => Number(item.contestant_registration_id) > 0);
 
   useEffect(() => {
-    setForm((current) => ({ ...current, state_id: lockedStateId ?? current.state_id, role: lockRole ? 'observer' : current.role }));
-  }, [lockedStateId, lockRole]);
+    setForm((current) => ({ ...current, state_id: lockedStateId ?? current.state_id }));
+  }, [lockedStateId]);
 
   const createMutation = useMutation({
     mutationFn: () => usersAPI.create(form),
@@ -639,7 +649,7 @@ const CreateUserModal: React.FC<{
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
       <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-slate-700/50 bg-slate-900 shadow-[0_0_50px_rgba(0,0,0,0.5)]" style={{ padding: '32px' }}>
-        <h3 className="font-black text-white tracking-tight" style={{ fontSize: '24px', marginBottom: '8px' }}>{lockRole ? 'Add observer' : 'New User'}</h3>
+        <h3 className="font-black text-white tracking-tight" style={{ fontSize: '24px', marginBottom: '8px' }}>{lockRole ? 'Add field agent' : 'New User'}</h3>
         <p className="text-sm text-slate-400" style={{ marginBottom: '24px' }}>Choose the state and LGA that define this user’s work area.</p>
         {error && <div className="text-red-400 bg-red-950/50 border border-red-700/40 rounded-xl font-medium" style={{ padding: '12px 16px', marginBottom: '20px', fontSize: '14px' }}>{error}</div>}
         <form
@@ -671,7 +681,7 @@ const CreateUserModal: React.FC<{
 
           {needsLga && (
             <label className="block text-sm font-semibold text-slate-300">
-              {form.role === 'observer' ? 'Observer LGA' : 'Assigned LGA'}
+              {form.role === 'observer' ? 'Observer LGA' : form.role === 'party_agent' ? 'Party Agent LGA' : 'Assigned LGA'}
               <select
                 required
                 value={form.lga_id ?? ''}
@@ -688,7 +698,7 @@ const CreateUserModal: React.FC<{
             </label>
           )}
 
-          {form.role === 'observer' && eligibleElections.length > 0 && (
+          {isObserverRole(form.role) && eligibleElections.length > 0 && (
             <label className="block text-sm font-semibold text-slate-300">
               Linked contestant election (optional)
               <select value={form.contestant_registration_id ?? ''}
@@ -702,10 +712,13 @@ const CreateUserModal: React.FC<{
             </label>
           )}
 
-          {lockRole ? <div className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-sm text-slate-200">Role: <strong>Observer</strong></div> : <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value, lga_id: undefined })}
-            className="w-full bg-slate-800 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/50 transition-all" style={{ padding: '14px 16px', fontSize: '15px' }}>
-            {roles.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
-          </select>}
+          <label className="block text-sm font-semibold text-slate-300">
+            Role
+            <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value, lga_id: undefined, contestant_registration_id: undefined })}
+              className="mt-2 w-full bg-slate-800 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/50 transition-all" style={{ padding: '14px 16px', fontSize: '15px' }}>
+              {roles.map((r) => <option key={r.id} value={r.name}>{formatRoleLabel(r.name)}</option>)}
+            </select>
+          </label>
 
           <div className="flex justify-end" style={{ gap: '12px', marginTop: '16px' }}>
             <Button type="button" variant="secondary" onClick={onClose} style={{ padding: '12px 24px', fontWeight: 'bold' }}>Cancel</Button>

@@ -163,7 +163,14 @@ export interface StateElectionScope {
         verified_at: string | null;
         scope_lga_ids: number[];
         scope_ward_ids: number[];
+        constituency_ids: number[];
     } | null;
+    constituencies: Array<{
+        id: number;
+        code: string;
+        name: string;
+        lgas: Array<{ id: number; name: string; coverage: 'whole_lga' | 'selected_wards' }>;
+    }>;
     lgas: StateElectionScopeLga[];
     totals: { lgas: number; wards: number; polling_units: number };
 }
@@ -171,7 +178,7 @@ export interface StateElectionScope {
 export const stateElectionAPI = {
     schedules: (): Promise<{ data: StateElectionSchedule[] }> => api.get('/state-elections/schedules'),
     scope: (id: number): Promise<{ data: StateElectionScope }> => api.get(`/state-elections/${id}/scope`),
-    verify: (id: number, data: { lga_ids?: number[]; ward_ids?: number[]; note?: string } = {}) =>
+    verify: (id: number, data: { lga_ids?: number[]; ward_ids?: number[]; constituency_ids?: number[]; note?: string } = {}) =>
         api.post(`/state-elections/${id}/verify`, data),
 };
 
@@ -187,6 +194,8 @@ export interface AdminInboxItem {
 
 export interface AdminInboxResponse {
     data: AdminInboxItem[];
+    /** Every unread notice (not just the latest page) — the lossless alert feed. */
+    alerts?: AdminInboxItem[];
     unread_count: number;
 }
 

@@ -14,7 +14,6 @@ import {
   Layers,
   Info,
   Calendar,
-  ArrowRight,
   Maximize2,
   AlertTriangle,
 } from 'lucide-react';
@@ -218,9 +217,20 @@ export const RegisterPollingUnit: React.FC = () => {
     return assignments.some((item) => isAssignmentElectionActive(item));
   }, [activeElections.length, assignments, electionsQuery.isSuccess, isAssignmentElectionActive, isOnline]);
 
-  const hasPendingAssignment = assignments.some(
-    (item) => item.status === 'pending_confirmation' && isAssignmentElectionActive(item),
+  const pendingAssignments = useMemo(
+    () =>
+      assignments.filter(
+        (item) => item.status === 'pending_confirmation' && isAssignmentElectionActive(item),
+      ),
+    [assignments, isAssignmentElectionActive],
   );
+
+  const pendingAssignment = useMemo(() => {
+    if (assignment && pendingAssignments.some((item) => item.id === assignment.id)) {
+      return assignment;
+    }
+    return pendingAssignments[0] ?? null;
+  }, [assignment, pendingAssignments]);
 
   const isGateLoading = assignmentLoading || (isOnline && electionsQuery.isLoading);
 
@@ -383,6 +393,15 @@ export const RegisterPollingUnit: React.FC = () => {
     onError: (err) => setFormError(extractError(err)),
   });
 
+  const respond = useMutation({
+    mutationFn: (response: 'accept' | 'decline') =>
+      api.post(`/assignments/${pendingAssignment?.id}/respond`, { response }),
+    onSuccess: () => {
+      void refresh();
+      queryClient.invalidateQueries({ queryKey: ['observer', 'assignments'] });
+    },
+  });
+
   const handleSubmit = () => {
     if (!activeAssignment || !hasValidCoords || !canSubmit) return;
     setFormError(null);
@@ -456,10 +475,42 @@ export const RegisterPollingUnit: React.FC = () => {
               <Alert variant="error" title="No active election scheduled for your state">
                 Polling unit location verification is only available after the Super Admin schedules an active election for your state and your administrator assigns you to a polling unit.
               </Alert>
-            ) : hasPendingAssignment ? (
-              <Alert variant="warning" title="Accept your polling unit assignment first">
-                You have a polling unit assignment awaiting confirmation. Accept your assignment before capturing polling unit coordinates and evidence photos.
-              </Alert>
+            ) : pendingAssignment ? (
+              <>
+                <Alert variant="warning" title="Accept your polling unit assignment first">
+                  Accept your assignment before capturing polling unit coordinates and evidence photos.
+                </Alert>
+                <div className="rounded-xl border border-blue-500/30 bg-blue-950/20 p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-blue-300">Assignment awaiting your confirmation</p>
+                  <p className="mt-1 text-sm font-semibold text-white">{pendingAssignment.polling_unit.name}</p>
+                  <p className="mt-0.5 font-mono text-xs text-blue-300">
+                    {pendingAssignment.polling_unit.pu_code}
+                    {pendingAssignment.polling_unit.ward?.name && ` · Ward: ${pendingAssignment.polling_unit.ward.name}`}
+                    {pendingAssignment.polling_unit.ward?.lga?.name && ` · LGA: ${pendingAssignment.polling_unit.ward.lga.name}`}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={respond.isPending}
+                    onClick={() => respond.mutate('accept')}
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+                  >
+                    <CheckCircle2 size={15} /> {respond.isPending ? 'Saving…' : 'Accept assignment'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={respond.isPending}
+                    onClick={() => respond.mutate('decline')}
+                    className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800/70 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+                  >
+                    <XCircle size={15} /> Decline
+                  </button>
+                </div>
+                {respond.isError && (
+                  <p role="alert" className="text-xs text-rose-400">{extractError(respond.error)}</p>
+                )}
+              </>
             ) : (
               <Alert variant="error" title="No active polling-unit assignment">
                 You must be assigned to a polling unit for an active election by your state administrator before you can submit location verification.
@@ -467,15 +518,6 @@ export const RegisterPollingUnit: React.FC = () => {
             )}
 
             <div className="flex flex-wrap items-center gap-3">
-              {hasPendingAssignment && (
-                <Link
-                  to="/assignments"
-                  className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 transition-colors"
-                >
-                  Review & Accept Assignment
-                  <ArrowRight size={15} />
-                </Link>
-              )}
               <Link
                 to="/dashboard"
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800/70 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-800 transition-colors"

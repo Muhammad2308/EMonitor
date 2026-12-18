@@ -5,9 +5,7 @@ import {
   AlertTriangle,
   ChevronRight,
   Crosshair,
-  LocateFixed,
   Lock,
-  Radio,
   RefreshCw,
   Upload,
 } from 'lucide-react';
@@ -212,26 +210,10 @@ export const Dashboard: React.FC = () => {
           </h2>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <FieldAction
-              tone="indigo"
-              icon={<Radio size={20} aria-hidden="true" />}
-              title="Live Monitoring"
-              hint="Start field session"
-              onClick={() => navigate('/election-monitoring')}
-            />
-            <FieldAction
-              tone="rose"
-              icon={<AlertTriangle size={20} aria-hidden="true" />}
-              title="Report Incident"
-              hint={pollingUnit ? 'Accepted unit ready' : 'Needs an assignment'}
-              disabled={!pollingUnit}
-              onClick={() => navigate('/report')}
-            />
-            <FieldAction
               tone="emerald"
-              icon={<LocateFixed size={20} aria-hidden="true" />}
-              title="Check In"
-              hint={hasCoordinate ? 'Confirm you are on site' : 'After location approval'}
-              disabled={!hasCoordinate}
+              icon={<Crosshair size={20} aria-hidden="true" />}
+              title="Check-In & Field Session"
+              hint={hasCoordinate ? 'Check in, monitor, and report' : 'Verify location to unlock field actions'}
               onClick={() => navigate('/checkin')}
             />
             <FieldAction

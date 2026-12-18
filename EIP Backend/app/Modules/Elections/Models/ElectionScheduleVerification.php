@@ -27,4 +27,12 @@ class ElectionScheduleVerification extends Model
     {
         return $this->belongsTo(ElectionSchedule::class, 'election_schedule_id');
     }
+
+    public function constituencies()
+    {
+        return $this->belongsToMany(
+            \App\Modules\ReferenceData\Models\Constituency::class,
+            'election_schedule_verification_constituencies'
+        )->withTimestamps();
+    }
 }

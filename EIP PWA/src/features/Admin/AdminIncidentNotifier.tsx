@@ -1,100 +1,82 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Bell, BellRing } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { AlertTriangle } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
-import { disableSoundAlerts, enableSoundAlerts, isSoundEnabled, playAlertTone } from '../../utils/alertSound';
-import { incidentsAPI } from './api';
+import { inboxAPI, type AdminInboxItem } from './api';
 
+const incidentIdFor = (item: AdminInboxItem): string | null => {
+  const data = item.data;
+  if (!data || data.type !== 'incident_reported') return null;
+  const raw = data.incident_id;
+  return typeof raw === 'string' && raw.length > 0 ? raw : null;
+};
+
+/**
+ * Floating situation-room banner for new incident reports.
+ *
+ * It reads the shared inbox query (`['admin','inbox',userId]`) — the single
+ * alert source — so it performs no extra polling of its own. The header bell
+ * owns the poll cadence, the alert tone and the sound preference; this component
+ * only renders a prominent visual banner pointing at the new incident.
+ */
 export const AdminIncidentNotifier: React.FC = () => {
   const user = useAuthStore((s) => s.user);
+  const userId = user?.id;
   const isSuperAdmin = user?.role === 'cybernet_superadmin' || user?.role_type === 'cybernet_superadmin';
 
-  const [soundEnabled, setSoundEnabled] = useState(() => isSoundEnabled());
   const [message, setMessage] = useState('');
   const [incidentId, setIncidentId] = useState<string | null>(null);
   const seenIds = useRef<Set<string> | null>(null);
-  const lastCreatedAt = useRef(0);
   const alertTimer = useRef<number | null>(null);
-  const incidents = useQuery({
-    queryKey: ['admin', 'incident-notifications'],
-    queryFn: () => incidentsAPI.list({ limit: 50 }),
+
+  const inbox = useQuery({
+    queryKey: ['admin', 'inbox', userId],
+    queryFn: () => inboxAPI.list(),
     refetchInterval: 60_000,
-    enabled: !isSuperAdmin && Boolean(user),
+    enabled: !isSuperAdmin && userId !== undefined,
     retry: false,
   });
 
   useEffect(() => {
-    const list = incidents.data?.data;
-    if (!list) return;
-    const ids = new Set(list.map((incident) => incident.id));
+    const alerts = inbox.data?.alerts;
+    if (!alerts) return;
+    const ids = new Set(alerts.map((item) => item.id));
     if (seenIds.current === null) {
       seenIds.current = ids;
-      lastCreatedAt.current = Math.max(0, ...list.map((incident) => new Date(incident.created_at).getTime()));
       return;
     }
 
-    const fresh = list.filter((incident) =>
-      !seenIds.current?.has(incident.id)
-      && new Date(incident.created_at).getTime() > lastCreatedAt.current
+    const fresh = alerts.filter(
+      (item) => !seenIds.current?.has(item.id) && item.read_at === null && incidentIdFor(item) !== null,
     );
     ids.forEach((id) => seenIds.current?.add(id));
-    lastCreatedAt.current = Math.max(
-      lastCreatedAt.current,
-      ...list.map((incident) => new Date(incident.created_at).getTime()),
-    );
     if (fresh.length === 0) return;
 
-    const incident = fresh[0];
-    setIncidentId(incident.id);
-    setMessage(`New ${incident.severity} incident · ${incident.category_name} · ${incident.polling_unit?.name ?? 'Polling unit'}`);
+    const item = fresh[0];
+    setIncidentId(incidentIdFor(item));
+    setMessage(item.title || 'New election incident report');
     if (alertTimer.current !== null) window.clearTimeout(alertTimer.current);
     alertTimer.current = window.setTimeout(() => setMessage(''), 12_000);
-
-    if (soundEnabled) {
-      if (!playAlertTone()) {
-        setMessage('A new incident arrived, but the sound alert could not be played.');
-      }
-    }
-  }, [incidents.data, soundEnabled]);
+  }, [inbox.data]);
 
   useEffect(() => () => {
     if (alertTimer.current !== null) window.clearTimeout(alertTimer.current);
   }, []);
 
-  const toggleSound = async () => {
-    if (soundEnabled) {
-      disableSoundAlerts();
-      setSoundEnabled(false);
-      return;
-    }
-    const ready = await enableSoundAlerts();
-    if (!ready) {
-      setMessage('Sound could not be enabled. Check browser audio settings and try again.');
-      return;
-    }
-    setSoundEnabled(true);
-    setMessage('Sound alerts are enabled for new incidents.');
-    if (alertTimer.current !== null) window.clearTimeout(alertTimer.current);
-    alertTimer.current = window.setTimeout(() => setMessage(''), 3_000);
-  };
-
-  if (isSuperAdmin) {
-    return null; // Superadmins do not receive tactical situation-room sound alarms or 10-second polling loops
+  if (isSuperAdmin || !message) {
+    return null;
   }
 
   return (
     <div className="fixed right-4 top-20 z-[100] flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
-      {message && (
-        <div role="status" className="rounded-xl border border-amber-400/30 bg-slate-950/95 px-4 py-3 text-sm font-semibold text-amber-200 shadow-2xl">
-          <Link to={incidentId ? `/admin/incidents?incident=${encodeURIComponent(incidentId)}` : '/admin/incidents'} className="hover:underline">{message} · View</Link>
-        </div>
-      )}
-      {incidents.isError && <p role="alert" className="rounded-xl border border-rose-500/30 bg-slate-950/95 px-3 py-2 text-xs text-rose-200">Incident notifications are unavailable.</p>}
-      <button type="button" onClick={() => void toggleSound()} className="flex items-center gap-2 rounded-full border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-bold text-slate-200 shadow-xl hover:border-blue-400">
-        {soundEnabled ? <BellRing size={15} className="text-emerald-300" /> : <Bell size={15} />}
-        {soundEnabled ? 'Sound on' : 'Enable sound alerts'}
-      </button>
+      <Link
+        to={incidentId ? `/admin/incidents?incident=${encodeURIComponent(incidentId)}` : '/admin/incidents'}
+        className="flex items-start gap-2 rounded-xl border border-rose-400/40 bg-slate-950/95 px-4 py-3 text-sm font-semibold text-rose-100 shadow-2xl hover:border-rose-300"
+      >
+        <AlertTriangle size={16} className="mt-0.5 shrink-0 text-rose-300" aria-hidden="true" />
+        <span>{message} · View</span>
+      </Link>
     </div>
   );
 };

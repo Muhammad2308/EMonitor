@@ -19,10 +19,21 @@ const MAX_RECORDING_SECONDS = 30;
 
 function errorMessage(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'response' in error) {
-    const response = (error as { response?: { data?: { message?: string } } }).response;
+    const response = (error as { response?: { data?: { message?: string; errors?: Record<string, string[]> } } }).response;
+    const firstFieldError = response?.data?.errors
+      ? Object.values(response.data.errors).flat()[0]
+      : undefined;
+    if (firstFieldError) return firstFieldError;
     if (response?.data?.message) return response.data.message;
   }
   return error instanceof Error ? error.message : 'The request could not be completed.';
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024 * 100) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function extensionFor(mimeType: string, type: 'audio' | 'video'): string {
@@ -39,7 +50,7 @@ function formatElapsedTime(totalSeconds: number): string {
   return [hours, minutes, seconds].map((value) => String(value).padStart(2, '0')).join(':');
 }
 
-export const ElectionMonitoring: React.FC = () => {
+export const ElectionMonitoring: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const user = useAuthStore((state) => state.user);
   const { assignment, isLoading } = useMyAssignment();
   const [monitoring, setMonitoring] = useState(false);
@@ -69,6 +80,7 @@ export const ElectionMonitoring: React.FC = () => {
   const recordingParts = useRef<Blob[]>([]);
   const recordingTimer = useRef<number | null>(null);
   const canStart = assignment?.status === 'accepted'
+    && Boolean(assignment.election_schedule_id)
     && assignment.polling_unit.is_registered === true
     && assignment.polling_unit.latitude !== null
     && assignment.polling_unit.longitude !== null;
@@ -290,6 +302,10 @@ export const ElectionMonitoring: React.FC = () => {
   const attachImage = (file?: File) => {
     setMediaError('');
     if (!file) return;
+    if (file.size === 0) {
+      setMediaError('The selected image file is empty. Choose a valid image.');
+      return;
+    }
     if (file.size > MAX_MEDIA_BYTES) {
       setMediaError('Choose an image smaller than 20 MB.');
       return;
@@ -305,11 +321,11 @@ export const ElectionMonitoring: React.FC = () => {
         const form = new FormData();
         form.append('incident_id', id);
         form.append('type', attachment.type);
-        form.append('file', attachment.file);
+        form.append('file', attachment.file, attachment.file.name);
         await api.post('/incidents/media', form, { headers: { 'Content-Type': 'multipart/form-data' } });
         setUploaded((current) => [...current, attachment.type]);
-      } catch {
-        failed.push(attachment.type);
+      } catch (uploadError) {
+        failed.push(`${attachment.type} (${errorMessage(uploadError)})`);
       }
     }
     return failed;
@@ -424,25 +440,28 @@ export const ElectionMonitoring: React.FC = () => {
   };
 
   if (isLoading) {
+    const loadingContent = <div className="min-h-[12rem] p-6 text-slate-500">Loading your assigned election and polling unit…</div>;
+    if (embedded) return loadingContent;
     return (
       <ObserverLayout title="Live field session" subtitle="OBSERVER OPERATIONS" backTo="/dashboard">
-        <div className="min-h-[50vh] p-6 text-slate-500">Loading your polling-unit assignment…</div>
+        {loadingContent}
       </ObserverLayout>
     );
   }
 
-  return (
-    <ObserverLayout title="Live field session" subtitle="OBSERVER OPERATIONS" backTo="/dashboard">
-      <div className="mx-auto max-w-5xl space-y-6">
+  const content = (
+      <div className={`mx-auto max-w-5xl space-y-6 ${embedded ? 'rounded-2xl border border-slate-800 bg-slate-950/20 p-4 sm:p-6' : ''}`}>
         {!canStart && (
           <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-950/30 p-4 text-amber-200">
             {!assignment
               ? 'No polling-unit assignment is available. Contact your State Admin.'
               : assignment.status !== 'accepted'
                 ? 'Accept your assignment before starting a field session.'
-                : 'This field session unlocks after State Admin approval of your polling-unit location.'}
-            <Link to={!assignment || assignment.status !== 'accepted' ? '/observer/elections' : '/register-polling-unit'} className="ml-1 font-bold underline underline-offset-2">
-              {!assignment || assignment.status !== 'accepted' ? 'Review assignments' : 'Submit location evidence'}
+                : !assignment.election_schedule_id
+                  ? 'This assignment is not linked to a registered election schedule yet.'
+                  : 'This field session unlocks after State Admin approval of your polling-unit location.'}
+            <Link to={!assignment || assignment.status !== 'accepted' ? '/assignment' : '/register-polling-unit'} className="ml-1 font-bold underline underline-offset-2">
+              {!assignment || assignment.status !== 'accepted' ? 'Review polling-unit assignments' : 'Submit location evidence'}
             </Link>
           </div>
         )}
@@ -558,7 +577,7 @@ export const ElectionMonitoring: React.FC = () => {
                 <ul className="mt-3 space-y-2">
                   {attachments.map(({ type, file }) => (
                     <li key={type} className="flex items-center justify-between gap-3 rounded-lg bg-slate-950 px-3 py-2 text-sm text-slate-300">
-                      <span>{type} · {file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB {uploaded.includes(type) ? '· uploaded' : ''}</span>
+                      <span>{type} · {file.name} · {formatFileSize(file.size)} {uploaded.includes(type) ? '· uploaded' : ''}</span>
                       <button type="button" aria-label={`Remove ${type}`} onClick={() => { setAttachments((items) => items.filter((item) => item.type !== type)); setUploaded((items) => items.filter((item) => item !== type)); }} className="text-slate-500 hover:text-white">Remove</button>
                     </li>
                   ))}
@@ -584,6 +603,11 @@ export const ElectionMonitoring: React.FC = () => {
           </div>
         )}
       </div>
+  );
+
+  return embedded ? content : (
+    <ObserverLayout title="Live field session" subtitle="OBSERVER OPERATIONS" backTo="/dashboard">
+      {content}
     </ObserverLayout>
   );
 };

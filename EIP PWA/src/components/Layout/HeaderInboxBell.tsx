@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, BellRing, CheckCircle2, CheckCheck, Circle, Loader2 } from 'lucide-react';
+import { AlertTriangle, BarChart3, Bell, BellRing, ClipboardCheck, CheckCircle2, CheckCheck, Circle, Loader2 } from 'lucide-react';
 import { getRelativeTime } from '../../utils/formatting';
 import { inboxAPI, stateElectionAPI, type AdminInboxItem, type AdminInboxResponse } from '../../features/Admin/api';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -13,6 +14,7 @@ import { disableSoundAlerts, enableSoundAlerts, isSoundEnabled, playAlertTone } 
  */
 export const HeaderInboxBell: React.FC = () => {
     const userId = useAuthStore((state) => state.user?.id);
+    const navigate = useNavigate();
     const queryClient = useQueryClient();
     const [open, setOpen] = useState(false);
     const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
@@ -43,18 +45,25 @@ export const HeaderInboxBell: React.FC = () => {
         };
     }, [open]);
 
-    // Chime when a new notification arrives (after the first load baseline).
+    // Chime when a new unread notice arrives (after the first load baseline).
+    // Reads the lossless `alerts` feed so bursts larger than the 50-item page are
+    // never missed. Incident reports get a distinct two-tone so state admins can
+    // recognise a field report without watching the screen.
     useEffect(() => {
-        const list = inbox.data?.data;
-        if (!list) return;
-        const ids = new Set(list.map((item) => item.id));
+        const alerts = inbox.data?.alerts;
+        if (!alerts) return;
+        const ids = new Set(alerts.map((item) => item.id));
         if (seenIds.current === null) {
             seenIds.current = ids;
             return;
         }
-        const hasFresh = list.some((item) => !seenIds.current?.has(item.id) && item.read_at === null);
+        const fresh = alerts.filter((item) => !seenIds.current?.has(item.id) && item.read_at === null);
         ids.forEach((id) => seenIds.current?.add(id));
-        if (hasFresh && soundOn) {
+        if (fresh.length === 0 || !soundOn) return;
+        if (fresh.some((item) => incidentIdFor(item) !== null)) {
+            playAlertTone(1180, 0.18, 0.18);
+            window.setTimeout(() => playAlertTone(1560, 0.34, 0.18), 200);
+        } else {
             playAlertTone(1040, 0.5, 0.16);
         }
     }, [inbox.data, soundOn]);
@@ -111,6 +120,32 @@ export const HeaderInboxBell: React.FC = () => {
         const data = item.data;
         if (!data || data.type !== 'election_schedule_set') return null;
         const raw = data.election_schedule_id;
+        const id = typeof raw === 'number' ? raw : Number(raw);
+        return Number.isFinite(id) ? id : null;
+    };
+
+    // Polling-unit evidence submitted by a field observer, awaiting this reviewer.
+    const submissionIdFor = (item: AdminInboxItem): number | null => {
+        const data = item.data;
+        if (!data || data.type !== 'polling_unit_verification') return null;
+        const raw = data.submission_id;
+        const id = typeof raw === 'number' ? raw : Number(raw);
+        return Number.isFinite(id) ? id : null;
+    };
+
+    // An incident report raised by a field observer (deep-links the review modal).
+    const incidentIdFor = (item: AdminInboxItem): string | null => {
+        const data = item.data;
+        if (!data || data.type !== 'incident_reported') return null;
+        const raw = data.incident_id;
+        return typeof raw === 'string' && raw.length > 0 ? raw : null;
+    };
+
+    // An EC08 election result uploaded by a field operative (deep-links its verification).
+    const resultIdFor = (item: AdminInboxItem): number | null => {
+        const data = item.data;
+        if (!data || data.type !== 'election_result_submitted') return null;
+        const raw = data.result_id;
         const id = typeof raw === 'number' ? raw : Number(raw);
         return Number.isFinite(id) ? id : null;
     };
@@ -201,11 +236,35 @@ export const HeaderInboxBell: React.FC = () => {
                         {items.map((item) => {
                             const isUnread = item.read_at === null;
                             const scheduleId = scheduleIdFor(item);
+                            const submissionId = submissionIdFor(item);
+                            const incidentId = incidentIdFor(item);
+                            const resultId = resultIdFor(item);
                             const isPending = pendingId === item.id;
                             const activation = () => {
                                 setConfirmError('');
                                 if (scheduleId !== null) {
                                     confirm.mutate({ itemId: item.id, scheduleId });
+                                    return;
+                                }
+                                // Open the verification modal for the submitted evidence.
+                                if (submissionId !== null) {
+                                    if (isUnread) markRead.mutate(item.id);
+                                    setOpen(false);
+                                    navigate(`/admin/polling-units?review=${submissionId}`);
+                                    return;
+                                }
+                                // Open the incident review modal for a field report.
+                                if (incidentId !== null) {
+                                    if (isUnread) markRead.mutate(item.id);
+                                    setOpen(false);
+                                    navigate(`/admin/incidents?incident=${encodeURIComponent(incidentId)}`);
+                                    return;
+                                }
+                                // Open the EC08 result review modal for a summary upload.
+                                if (resultId !== null) {
+                                    if (isUnread) markRead.mutate(item.id);
+                                    setOpen(false);
+                                    navigate(`/admin/results?result=${resultId}`);
                                     return;
                                 }
                                 if (isUnread) markRead.mutate(item.id);
@@ -239,6 +298,24 @@ export const HeaderInboxBell: React.FC = () => {
                                             <span className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-700">
                                                 {isPending ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <CheckCircle2 size={14} aria-hidden="true" />}
                                                 {isPending ? 'Confirming…' : 'Confirm election'}
+                                            </span>
+                                        )}
+                                        {submissionId !== null && (
+                                            <span className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-700">
+                                                <ClipboardCheck size={14} aria-hidden="true" />
+                                                Review &amp; verify
+                                            </span>
+                                        )}
+                                        {incidentId !== null && (
+                                            <span className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-700">
+                                                <AlertTriangle size={14} aria-hidden="true" />
+                                                View incident
+                                            </span>
+                                        )}
+                                        {resultId !== null && (
+                                            <span className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-700">
+                                                <BarChart3 size={14} aria-hidden="true" />
+                                                Review result
                                             </span>
                                         )}
                                     </span>

@@ -79,56 +79,35 @@ class ElectionScheduleController extends Controller
             $query->whereIn('e.type', $allowedTypes);
         }
 
-        if ($user->tenant_id !== null && $stateId !== null) {
-            $query->leftJoin('contestant_registrations as cr', function ($join) use ($user, $stateId) {
-                $join->on('cr.election_schedule_id', '=', 's.id')
-                    ->where('cr.tenant_id', '=', $user->tenant_id)
-                    ->where('cr.state_id', '=', $stateId)
-                    ->where('cr.status', '=', 'active')
-                    ->where('cr.payment_status', '=', 'confirmed');
-            });
-            $select = [
-                's.id',
-                's.state_id',
-                's.title',
-                's.starts_at',
-                's.ends_at',
-                's.accreditation_starts_at',
-                's.status',
-                'e.name as election_name',
-                'e.type as election_type',
-                'e.scope',
-                'st.name as state_name',
-                'cr.id as contestant_registration_id',
-            ];
-        } else {
-            $select = [
-                's.id',
-                's.state_id',
-                's.title',
-                's.starts_at',
-                's.ends_at',
-                's.accreditation_starts_at',
-                's.status',
-                'e.name as election_name',
-                'e.type as election_type',
-                'e.scope',
-                'st.name as state_name',
-            ];
-        }
+        $select = [
+            's.id',
+            's.state_id',
+            's.title',
+            's.starts_at',
+            's.ends_at',
+            's.accreditation_starts_at',
+            's.status',
+            'e.name as election_name',
+            'e.type as election_type',
+            'e.scope',
+            'st.name as state_name',
+        ];
 
         $rows = $query
             ->orderBy('s.starts_at')
             ->limit(20)
             ->get($select);
 
-        if ($user->tenant_id !== null) {
+        if ($user->tenant_id !== null && $user->contestant_registration_id !== null) {
             $rows->each(function ($row) use ($user) {
                 $row->contestant_registration_id = DB::table('contestant_registrations')
+                    ->where('id', $user->contestant_registration_id)
                     ->where('tenant_id', $user->tenant_id)->where('state_id', $user->state_id)
                     ->where('election_schedule_id', $row->id)->where('status', 'active')
                     ->where('payment_status', 'confirmed')->value('id');
             });
+        } else {
+            $rows->each(fn ($row) => $row->contestant_registration_id = null);
         }
 
         return response()->json(['data' => $rows]);

@@ -30,6 +30,7 @@ export const VerifyElectionModal: React.FC<Props> = ({ scheduleId, onClose }) =>
     const queryClient = useQueryClient();
     const closeRef = useRef<HTMLButtonElement>(null);
     const [selectedWards, setSelectedWards] = useState<Set<number>>(new Set());
+    const [selectedConstituencies, setSelectedConstituencies] = useState<Set<number>>(new Set());
     const [initialized, setInitialized] = useState(false);
     const [note, setNote] = useState('');
     const [error, setError] = useState<string | null>(null);
@@ -45,6 +46,11 @@ export const VerifyElectionModal: React.FC<Props> = ({ scheduleId, onClose }) =>
         const next = new Set<number>();
         const selectAll = () => scope.lgas.forEach((lga) => lga.wards.forEach((ward) => next.add(ward.id)));
         const verification = scope.verification;
+
+        const constituencyIds = verification?.constituency_ids?.length
+            ? verification.constituency_ids
+            : scope.constituencies.map((item) => item.id);
+        setSelectedConstituencies(new Set(constituencyIds));
 
         if (!verification) {
             selectAll();
@@ -122,6 +128,7 @@ export const VerifyElectionModal: React.FC<Props> = ({ scheduleId, onClose }) =>
             return stateElectionAPI.verify(scheduleId, {
                 lga_ids: lgaIds,
                 ward_ids: [...selectedWards],
+                constituency_ids: [...selectedConstituencies],
                 note: note.trim() || undefined,
             });
         },
@@ -266,6 +273,40 @@ export const VerifyElectionModal: React.FC<Props> = ({ scheduleId, onClose }) =>
                                 </div>
                             </div>
 
+                            {scope.constituencies.length > 0 && (
+                                <div>
+                                    <p className="mb-2 text-sm font-semibold text-slate-800 dark:text-slate-200">
+                                        Constituencies for this election
+                                    </p>
+                                    <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
+                                        Choose the electoral seats covered by this deployment. Their linked LGAs and wards define the candidate’s geography.
+                                    </p>
+                                    <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2 dark:border-slate-800">
+                                        {scope.constituencies.map((constituency) => (
+                                            <label key={constituency.id} className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg px-2 py-2 hover:bg-slate-50 dark:hover:bg-slate-800">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={selectedConstituencies.has(constituency.id)}
+                                                    onChange={() => setSelectedConstituencies((previous) => {
+                                                        const next = new Set(previous);
+                                                        if (next.has(constituency.id)) next.delete(constituency.id);
+                                                        else next.add(constituency.id);
+                                                        return next;
+                                                    })}
+                                                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600 dark:border-slate-600 dark:bg-slate-950"
+                                                />
+                                                <span className="min-w-0">
+                                                    <span className="block text-sm font-medium text-slate-900 dark:text-slate-100">{constituency.name}</span>
+                                                    <span className="block text-xs text-slate-500 dark:text-slate-400">
+                                                        {constituency.code} · {constituency.lgas.map((lga) => `${lga.name}${lga.coverage === 'selected_wards' ? ' (selected wards)' : ''}`).join(', ')}
+                                                    </span>
+                                                </span>
+                                            </label>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
                             <div>
                                 <label htmlFor="verify-note" className="mb-1.5 block text-sm font-semibold text-slate-800 dark:text-slate-200">
                                     Note <span className="font-normal text-slate-500">(optional)</span>
@@ -308,7 +349,7 @@ export const VerifyElectionModal: React.FC<Props> = ({ scheduleId, onClose }) =>
                             <button
                                 type="button"
                                 onClick={() => { setError(null); verify.mutate(); }}
-                                disabled={verify.isPending || scopeQuery.isLoading || scopeQuery.isError || summary.lgas === 0}
+                                disabled={verify.isPending || scopeQuery.isLoading || scopeQuery.isError || summary.lgas === 0 || ((scope?.constituencies.length ?? 0) > 0 && selectedConstituencies.size === 0)}
                                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                                 {verify.isPending ? <Loader2 size={16} className="animate-spin" /> : <ShieldCheck size={16} aria-hidden="true" />}
