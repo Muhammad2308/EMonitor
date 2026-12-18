@@ -1,14 +1,8 @@
 {
-  "services": {
-    "app": {
-      "root": "./",
-      "framework": "vite"
-    }
-  },
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": { "service": "app" }
+      "destination": "/index.html"
     }
   ]
 }
