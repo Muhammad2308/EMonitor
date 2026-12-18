@@ -537,7 +537,7 @@ const EditUserModal: React.FC<{
   const [saving, setSaving] = useState(false);
 
   const states = useQuery({ queryKey: ['geography', 'states'], queryFn: geographyAPI.states, staleTime: Infinity });
-  const lgas = useQuery({ queryKey: ['geography', 'lgas'], queryFn: geographyAPI.lgas, staleTime: Infinity });
+  const lgas = useQuery({ queryKey: ['geography', 'lgas'], queryFn: () => geographyAPI.lgas(), staleTime: Infinity });
 
   const stateList = states.data ?? [];
   const stateOptions = useMemo(
@@ -791,7 +791,7 @@ const CreateUserModal: React.FC<{
   const [error, setError] = useState<string | null>(null);
 
   const states = useQuery({ queryKey: ['geography', 'states'], queryFn: geographyAPI.states, staleTime: Infinity });
-  const lgas = useQuery({ queryKey: ['geography', 'lgas'], queryFn: geographyAPI.lgas, staleTime: Infinity });
+  const lgas = useQuery({ queryKey: ['geography', 'lgas'], queryFn: () => geographyAPI.lgas(), staleTime: Infinity });
 
   const stateOptions = (states.data ?? []).map((s) => ({ value: String(s.id), label: s.name }));
   const lgaOptions = (lgas.data ?? [])
